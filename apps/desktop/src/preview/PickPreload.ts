@@ -1,5 +1,10 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- This isolated Electron preload does not run inside an Effect runtime.
-import { ipcRenderer } from "electron";
+import { pageAnnotationReceiver } from "./PageAnnotation.ts";
+import {
+  isPreviewPageAnnotationResult,
+  PAGE_ANNOTATION_TYPE,
+} from "@t3tools/client-runtime/preview-annotation";
+import { contextBridge, ipcRenderer } from "electron";
 import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import type {
   DesktopPreviewAnnotationTheme,
@@ -42,6 +47,8 @@ import {
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
   HUMAN_INPUT_CHANNEL,
+  PAGE_ANNOTATION_CHANNEL,
+  PAGE_ANNOTATION_RESULT_CHANNEL,
   POINTER_DOWN_HOST_CHANNEL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
   RECORDING_CURSOR_CHANNEL,
@@ -2061,3 +2068,25 @@ ipcRenderer.on(ANNOTATION_THEME_CHANNEL, (_event, theme: DesktopPreviewAnnotatio
   activeSession?.applyTheme(theme);
 });
 ipcRenderer.on(CANCEL_PICK_CHANNEL, () => activeSession?.teardown(false));
+
+if (window === window.top) {
+  contextBridge.exposeInMainWorld(
+    "__t3PreviewBridge",
+    Object.freeze({ protocol: PAGE_ANNOTATION_TYPE }),
+  );
+}
+const replyToPage = (origin: string, result: unknown) => {
+  if (origin === window.location.origin && isPreviewPageAnnotationResult(result))
+    window.postMessage(result, origin);
+};
+window.addEventListener(
+  "message",
+  pageAnnotationReceiver(
+    window,
+    (origin, payload) => ipcRenderer.sendToHost(PAGE_ANNOTATION_CHANNEL, origin, payload),
+    replyToPage,
+  ),
+);
+ipcRenderer.on(PAGE_ANNOTATION_RESULT_CHANNEL, (_event, origin: string, result: unknown) =>
+  replyToPage(origin, result),
+);

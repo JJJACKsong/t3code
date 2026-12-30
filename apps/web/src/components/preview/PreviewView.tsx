@@ -1,3 +1,10 @@
+import {
+  isTrustedPreviewOrigin,
+  formatPreviewAnnotation,
+  type PreviewPageAnnotation,
+  type PreviewPageAnnotationResult,
+} from "@t3tools/client-runtime/preview-annotation";
+import { subscribePageAnnotations } from "~/browser/pageAnnotation";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -963,6 +970,51 @@ export function PreviewView({
 
   // Subscribe only while visible; ChatView always owns URL-aware toggle-panel handling.
   const view = useOwnerWindow();
+  const receivePageAnnotation = useEffectEvent(
+    (origin: string, page: PreviewPageAnnotation): PreviewPageAnnotationResult["status"] => {
+      if (
+        !visible ||
+        isServerTab ||
+        !isTrustedPreviewOrigin(origin, configuredUrls) ||
+        !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
+      )
+        return "denied";
+      const comment = formatPreviewAnnotation(page);
+      const annotation: PreviewAnnotationPayload = {
+        id: randomUUID(),
+        pageUrl: origin,
+        pageTitle: page.metadata?.source ?? null,
+        comment,
+        elements: [],
+        regions: [],
+        strokes: [],
+        styleChanges: [],
+        screenshot: null,
+        createdAt: new Date().toISOString(),
+      };
+      addPreviewAnnotation(threadRef, annotation);
+      if (
+        page.mode === "send" &&
+        onSendAnnotation &&
+        view.confirm(gt`Send this annotation from ${origin} to the chat?
+
+${comment}`) &&
+        readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
+      ) {
+        onSendAnnotation(annotation, null);
+        return "submitted";
+      }
+      toastManager.add({ type: "info", title: gt`Annotation added to draft`, description: origin });
+      return "inserted";
+    },
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the visible preview owns its guest message subscription
+  useEffect(() => {
+    if (!visible || !runtimeTabId || isServerTab) return;
+    return subscribePageAnnotations(runtimeTabId, (origin, page) =>
+      receivePageAnnotation(origin, page),
+    );
+  }, [runtimeTabId, visible, isServerTab]);
   const onPreviewAction = useEffectEvent(
     (action: Parameters<Parameters<typeof subscribePreviewAction>[0]>[0]) => {
       switch (action) {

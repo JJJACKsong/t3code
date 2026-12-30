@@ -58,6 +58,10 @@ interface ProjectFileQueryState extends ProjectQueryState<ProjectReadFileResult>
   readonly readError: ProjectReadFileError | null;
   readonly isNotFile: boolean;
   readonly isFile: boolean;
+  /** The latest contents read from disk, even while an unsaved draft is displayed. */
+  readonly diskData: ProjectReadFileResult | null;
+  /** The baseline text before the current unsaved draft started, when known. */
+  readonly baseContents: string | undefined;
   /** A save was refused, because the file has another text on disk. */
   readonly changedOnDisk: boolean;
   /** The person decided to save over that text, and the save has no answer yet. */
@@ -106,7 +110,12 @@ export function setProjectFileQueryData(
   appAtomRegistry.set(atom, {
     ...(previous?.saved === false
       ? previous
-      : { saved: false, replaces: [fileContentRevision(shown)], changedOnDisk: false }),
+      : {
+          saved: false,
+          replaces: [fileContentRevision(shown)],
+          baseContents: shown,
+          changedOnDisk: false,
+        }),
     data: {
       relativePath,
       contents,
@@ -151,7 +160,7 @@ export function updateUnsavedProjectFile(
   environmentId: EnvironmentId,
   cwd: string,
   relativePath: string,
-  update: Partial<Pick<UnsavedProjectFile, "replaces" | "changedOnDisk">>,
+  update: Partial<Pick<UnsavedProjectFile, "replaces" | "changedOnDisk" | "baseContents" | "data">>,
 ): void {
   const unsaved = getUnsavedProjectFile(environmentId, cwd, relativePath);
   if (unsaved === null) return;
@@ -343,6 +352,8 @@ export function useProjectFileQuery(
     readError,
     isNotFile,
     isFile: !isNotFile && (data !== null || readError?.failure === "binary_file"),
+    diskData: canReadFiles && !isMissing ? readData : null,
+    baseContents: optimisticFile?.saved === false ? optimisticFile.baseContents : undefined,
     changedOnDisk: optimisticFile?.saved === false && optimisticFile.changedOnDisk,
     isOverwriting: optimisticFile?.saved === false && optimisticFile.replaces === null,
     refresh,

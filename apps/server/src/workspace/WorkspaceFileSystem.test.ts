@@ -445,6 +445,41 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     );
   });
 
+  it.effect(
+    "creates exclusively, renames without replacement and deletes only inside the workspace",
+    () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const cwd = yield* makeTempDir;
+        const input = { cwd, relativePath: "a.md", contents: "first" };
+        yield* files.createFile(input);
+        expect(
+          (yield* Effect.flip(files.createFile({ ...input, contents: "second" }))).failure,
+        ).toBe("already_exists");
+        yield* files.createFile({ ...input, relativePath: "b.md" });
+        expect(
+          (yield* Effect.flip(files.renameFile({ ...input, newRelativePath: "b.md" }))).failure,
+        ).toBe("already_exists");
+        for (const relativePath of ["../outside", ".git/config"]) {
+          expect((yield* Effect.flip(files.createFile({ ...input, relativePath }))).failure).toBe(
+            "outside_workspace",
+          );
+          expect(
+            (yield* Effect.flip(files.renameFile({ ...input, newRelativePath: relativePath })))
+              .failure,
+          ).toBe("outside_workspace");
+          expect(
+            (yield* Effect.flip(files.deleteFile({ cwd, relativePath, permanent: true }))).failure,
+          ).toBe("outside_workspace");
+        }
+        const moved = yield* files.renameFile({ ...input, newRelativePath: "c.md" });
+        expect((yield* files.readFile({ cwd, ...moved })).contents).toBe("first");
+        yield* files.deleteFile({ cwd, ...moved, permanent: true });
+        expect(
+          (yield* Effect.flip(files.deleteFile({ cwd, ...moved, permanent: true }))).failure,
+        ).toBe("not_found");
+      }),
+  );
   describe("writeFile", () => {
     it.effect("rejects writes outside a known workspace", () =>
       Effect.gen(function* () {
@@ -706,6 +741,33 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
               .pipe(Effect.flip);
             expect(error).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
           }
+          expect(
+            (yield* Effect.flip(
+              workspaceFileSystem.createFile({
+                cwd,
+                relativePath: "linked-dir/new.md",
+                contents: "",
+              }),
+            )).failure,
+          ).toBe("outside_workspace");
+          expect(
+            (yield* Effect.flip(
+              workspaceFileSystem.deleteFile({
+                cwd,
+                relativePath: "linked-file.md",
+                permanent: true,
+              }),
+            )).failure,
+          ).toBe("outside_workspace");
+          expect(
+            (yield* Effect.flip(
+              workspaceFileSystem.renameFile({
+                cwd,
+                relativePath: "linked-file.md",
+                newRelativePath: "inside.md",
+              }),
+            )).failure,
+          ).toBe("outside_workspace");
           const danglingError = yield* workspaceFileSystem
             .writeFile({ cwd, relativePath: "dangling.md", contents: "# nope\n" })
             .pipe(Effect.flip);

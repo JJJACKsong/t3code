@@ -1,3 +1,8 @@
+import {
+  PAGE_ANNOTATION_CHANNEL,
+  PAGE_ANNOTATION_RESULT_CHANNEL,
+} from "@t3tools/client-runtime/preview-annotation";
+import { deliverPageAnnotation } from "./pageAnnotation";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { DesktopPreviewColorScheme } from "@t3tools/contracts/ipc";
 import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
@@ -45,6 +50,8 @@ import {
 } from "./webviewCrashRecovery";
 
 interface ElectronWebview extends HTMLElement {
+  getURL: () => string;
+  send: (channel: string, ...args: unknown[]) => Promise<void>;
   src: string;
   partition: string;
   preload?: string;
@@ -209,6 +216,13 @@ export function HostedBrowserWebview(props: {
       );
     };
     const guestPointerDown = (event: Event) => {
+      const ipc = event as Event & { channel?: string; args?: unknown[] };
+      if (ipc.channel === PAGE_ANNOTATION_CHANNEL && ipc.args) {
+        const [origin, payload] = ipc.args;
+        const result = deliverPageAnnotation(runtimeTabId, webview.getURL(), origin, payload);
+        void webview.send(PAGE_ANNOTATION_RESULT_CHANNEL, origin, result).catch(() => undefined);
+        return;
+      }
       // Mirrors POINTER_DOWN_HOST_CHANNEL in apps/desktop/src/preview/GuestProtocol.ts.
       if ((event as Event & { channel?: string }).channel === "preview:pointer-down") {
         dismissHostPopups();

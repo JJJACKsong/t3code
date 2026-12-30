@@ -8970,5 +8970,16 @@
   "42558e4258eb1462": "Tâche associée",
   "71ccb8c8f4bf6f7d": "PR actuelle",
   "7b0aa21dde485b57": "Ouverte",
-  "d60b6b409d88cae5": "Fusionnée"
+  "d60b6b409d88cae5": "Fusionnée",
+  "985910a1a491c43e": "This task changed elsewhere. Refresh and review before retrying.",
+  "662d76e59550b75f": "Describe what needs to change before sending",
+  "891875fa4060984e": ["[Rework requested] ", ["text"]],
+  "af06de2a5abcef3a": "Change request recorded on this task.",
+  "5d4dd123c242e26c": "Describe what should change or be reworked…",
+  "f716235fc611946b": "Change request details",
+  "c0aa1502ca0efad8": "Send revision note",
+  "d9b34e4a5b9c8d17": "Not confirmed stopped on remote host",
+  "543b81817af22e4b": ["Pending requests: ", ["count"]],
+  "6b9b31420ef2494a": "In-flight tasks",
+  "ac21829d8656ed12": "Taskboard is unavailable on one or more linked environments. Group chat continues normally."
 }

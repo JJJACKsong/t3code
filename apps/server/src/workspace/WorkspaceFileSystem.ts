@@ -7,9 +7,13 @@ import type {
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
 } from "@t3tools/contracts/filesystem";
+import { ProjectFileMutationError } from "@t3tools/contracts/project";
 import type {
   ProjectReadFileInput,
   ProjectReadFileResult,
+  ProjectCreateFileInput,
+  ProjectRenameFileInput,
+  ProjectDeleteFileInput,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
 } from "@t3tools/contracts/project";
@@ -168,6 +172,15 @@ export class WorkspaceFileSystem extends Context.Service<
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
     >;
     /** Writes inside a known workspace only. */
+    readonly createFile: (
+      input: ProjectCreateFileInput,
+    ) => Effect.Effect<ProjectWriteFileResult, ProjectFileMutationError>;
+    readonly renameFile: (
+      input: ProjectRenameFileInput,
+    ) => Effect.Effect<ProjectWriteFileResult, ProjectFileMutationError>;
+    readonly deleteFile: (
+      input: ProjectDeleteFileInput,
+    ) => Effect.Effect<ProjectWriteFileResult, ProjectFileMutationError>;
     readonly writeFile: (
       input: ProjectWriteFileInput,
     ) => Effect.Effect<
@@ -180,6 +193,7 @@ export class WorkspaceFileSystem extends Context.Service<
   }
 >()("t3/workspace/WorkspaceFileSystem") {}
 
+const isMutationError = Schema.is(ProjectFileMutationError);
 const UTF8_BOM = "\uFEFF";
 
 async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
@@ -672,7 +686,7 @@ export const make = Effect.gen(function* () {
         resolvedPath: realTargetPath,
       });
     }
-    return { relativePath: target.relativePath, realTargetPath };
+    return { relativePath: target.relativePath, realTargetPath, namedTargetPath };
   });
 
   const writeTarget = Effect.fn("WorkspaceFileSystem.writeTarget")(function* (
@@ -791,7 +805,76 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
+  const mutateFile = Effect.fn("WorkspaceFileSystem.mutateFile")(function* (
+    input:
+      | (ProjectCreateFileInput & { kind: "create" })
+      | (ProjectRenameFileInput & { kind: "rename" })
+      | (ProjectDeleteFileInput & { kind: "delete" }),
+  ) {
+    const failure = (
+      code: ProjectFileMutationError["failure"],
+      relativePath = input.relativePath,
+    ) =>
+      new ProjectFileMutationError({
+        failure: code,
+        relativePath,
+        message: `File operation failed (${code}): ${relativePath}`,
+      });
+    yield* knownWorkspaces
+      .assertContains(input.cwd)
+      .pipe(Effect.mapError(() => failure("outside_workspace")));
+    const resolve = (relativePath: string) =>
+      resolveWriteTarget({ cwd: input.cwd, relativePath, contents: "" }).pipe(
+        Effect.mapError(() => failure("outside_workspace", relativePath)),
+        Effect.filterOrFail(
+          (target) => target.namedTargetPath === target.realTargetPath,
+          () => failure("outside_workspace", relativePath),
+        ),
+      );
+    const source = yield* resolve(input.relativePath);
+    const dest = input.kind === "rename" ? yield* resolve(input.newRelativePath) : source;
+    const action = Effect.tryPromise({
+      try: async () => {
+        if (input.kind === "create") {
+          await NodeFSP.writeFile(source.realTargetPath, input.contents, { flag: "wx" });
+        } else {
+          const stat = await NodeFSP.lstat(source.realTargetPath);
+          if (!stat.isFile()) throw failure("not_file");
+          // link is exclusive even if another process creates the destination after resolution.
+          if (input.kind === "rename")
+            await NodeFSP.link(source.realTargetPath, dest.realTargetPath);
+          await NodeFSP.unlink(source.realTargetPath);
+        }
+      },
+      catch: (cause) => {
+        if (isMutationError(cause)) return cause;
+        const code = (cause as NodeJS.ErrnoException).code;
+        return code === "EEXIST"
+          ? failure("already_exists", dest.relativePath)
+          : failure(code === "ENOENT" ? "not_found" : "operation_failed");
+      },
+    });
+    const [first, second] = [source.realTargetPath, dest.realTargetPath].sort();
+    yield* writeLocks
+      .withLock(first!, first === second ? action : writeLocks.withLock(second!, action))
+      .pipe(Effect.uninterruptible);
+    yield* workspaceEntries.refresh(input.cwd);
+    return { relativePath: dest.relativePath };
+  });
+  return WorkspaceFileSystem.of({
+    getMetadata,
+    readFile,
+    writeFile,
+    createFile: Effect.fn("WorkspaceFileSystem.createFile")((input: ProjectCreateFileInput) =>
+      mutateFile({ ...input, kind: "create" }),
+    ),
+    renameFile: Effect.fn("WorkspaceFileSystem.renameFile")((input: ProjectRenameFileInput) =>
+      mutateFile({ ...input, kind: "rename" }),
+    ),
+    deleteFile: Effect.fn("WorkspaceFileSystem.deleteFile")((input: ProjectDeleteFileInput) =>
+      mutateFile({ ...input, kind: "delete" }),
+    ),
+  });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

@@ -3,7 +3,12 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 
-import { ProjectFaviconPath, ReceivedProjectIcon } from "./project.ts";
+import {
+  ProjectDeleteFileInput,
+  ProjectRenameFileInput,
+  ProjectFaviconPath,
+  ReceivedProjectIcon,
+} from "./project.ts";
 
 const decodeFaviconPath = Schema.decodeUnknownEffect(ProjectFaviconPath);
 
@@ -56,3 +61,12 @@ effectIt.effect("an icon kind from a newer server shows the default icon", () =>
     assert.strictEqual(broken._tag, "Failure");
   }),
 );
+
+const isRename = Schema.is(ProjectRenameFileInput);
+const isDelete = Schema.is(ProjectDeleteFileInput);
+effectIt("requires explicit permanent deletion and a rename destination", () => {
+  const file = { cwd: "/repo", relativePath: "draft.md" };
+  assert.isFalse(isDelete(file));
+  assert.isTrue(isDelete({ ...file, permanent: true }));
+  assert.isFalse(isRename({ ...file, newRelativePath: "" }));
+});

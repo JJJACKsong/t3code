@@ -21,3 +21,7 @@ export const PASSKEY_BRIDGE_ARGUMENT = "--t3code-preview-passkey-bridge";
 export const ANNOTATION_VOICE_EVENT_CHANNEL = "preview:annotation-voice-event";
 export const ANNOTATION_VOICE_STATE_CHANNEL = "preview:annotation-voice-state";
 export const PRIMARY_PASTE_DISABLED_ARGUMENT = "--t3code-preview-primary-paste-disabled";
+export {
+  PAGE_ANNOTATION_CHANNEL,
+  PAGE_ANNOTATION_RESULT_CHANNEL,
+} from "@t3tools/client-runtime/preview-annotation";

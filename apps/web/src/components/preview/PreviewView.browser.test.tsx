@@ -1,3 +1,4 @@
+import { deliverPageAnnotation } from "~/browser/pageAnnotation";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   BUILT_IN_BROWSER_PROFILES,
@@ -334,4 +335,35 @@ describe("PreviewView", () => {
       .element(page.getByRole("button", { name: "Float preview over chat" }))
       .toBeEnabled();
   });
+});
+
+it("routes page annotations only to the active authorized preview and confirms send", async () => {
+  setup();
+  const send = vi.fn();
+  await using _screen = await render(<ToastProvider timeout={0}>{view(send)}</ToastProvider>);
+  const origin = "http://localhost:3000";
+  const deliver = (mode: string, source = origin) =>
+    deliverPageAnnotation(TEST_RUNTIME_TAB_ID, origin + "/page", source, {
+      type: "t3:preview-annotation",
+      requestId: "one",
+      text: "note",
+      mode,
+    });
+  expect(deliver("insert", "https://example.org").status).toBe("denied");
+  expect(deliver("insert")).toMatchObject({ requestId: "one", status: "inserted" });
+  expect(mocks.addPreviewAnnotation).toHaveBeenCalledWith(
+    TEST_THREAD_REF,
+    expect.objectContaining({ comment: "note", screenshot: null }),
+  );
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  try {
+    expect(deliver("send").status).toBe("inserted");
+    expect(send).not.toHaveBeenCalled();
+    expect(deliver("send").status).toBe("submitted");
+    expect(send).toHaveBeenCalledOnce();
+    mocks.readEnvironmentScope.mockReturnValue(false);
+    expect(deliver("send").status).toBe("denied");
+  } finally {
+    confirm.mockRestore();
+  }
 });

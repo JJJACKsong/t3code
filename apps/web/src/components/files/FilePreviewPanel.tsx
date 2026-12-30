@@ -14,7 +14,6 @@ import { shortcutLabelForCommand } from "~/keybindings";
 import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import { AuthPreviewOperateScope, AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
@@ -164,19 +163,32 @@ import { projectFileCacheKey } from "./fileContentRevision";
 import {
   filePreviewReadErrorMessage,
   isMarkdownPreviewFile,
+  MARKDOWN_VIEW_MODE_IN_DIALOG_STORAGE_KEY,
+  MARKDOWN_VIEW_MODE_STORAGE_KEY,
+  type MarkdownViewMode,
+  MarkdownViewModeSchema,
   RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY,
   RENDER_MARKDOWN_STORAGE_KEY,
   resolveFilePreviewPath,
+  resolveMarkdownViewMode,
   shouldShowFileExplorer,
   workspaceAssetResource,
 } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import {
+  applyMergedFile,
   changeFileSaveSession,
   dropFileDraft,
   saveOverChangedFile,
   useFileSaveSession,
 } from "./fileSaveSessions";
+import {
+  MarkdownModeToggle,
+  type MarkdownOutlineHeading,
+  MarkdownOutlinePopover,
+  ManuscriptStatusBar,
+} from "./MarkdownManuscriptControls";
+import { ParagraphConflictBanner } from "./ParagraphConflictBanner";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
   getOptimisticProjectFileQueryData,
@@ -187,6 +199,7 @@ import {
 } from "./projectFilesQueryState";
 
 const NO_FILE_REVISION_ATOM = Atom.make(null);
+const NullableMarkdownViewModeSchema = Schema.NullOr(MarkdownViewModeSchema);
 
 interface FilePreviewPanelProps {
   environmentId: EnvironmentId;
@@ -1042,6 +1055,8 @@ interface EditableFileSurfaceProps {
   onPostRender: FilePostRender;
   onPendingChange: (relativePath: string, pending: boolean) => void;
   onEditorChange: (editor: FileEditor | null) => void;
+  onScrollRatioChange?: ((ratio: number) => void) | undefined;
+  externalScrollRatio?: { readonly ratio: number; readonly requestId: number } | null | undefined;
 }
 
 interface FileSelectionOverride {
@@ -1062,6 +1077,8 @@ function EditableFileSurface({
   onPostRender,
   onPendingChange,
   onEditorChange,
+  onScrollRatioChange,
+  externalScrollRatio,
 }: EditableFileSurfaceProps) {
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const gt = useGT();
@@ -1085,11 +1102,50 @@ function EditableFileSurface({
   const toolbarElementRef = useRef<HTMLDivElement | null>(null);
   const [selectionDismissRevision, setSelectionDismissRevision] = useState(0);
   const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(null);
+  const scrollContainerRef = useRef<HTMLElement | null>(null);
   const setSurfaceElement = (node: HTMLDivElement | null) => {
     surfaceRef.current = node;
-    setScrollContainer(node?.querySelector<HTMLElement>(".file-preview-virtualizer") ?? null);
+    const nextScroller = node?.querySelector<HTMLElement>(".file-preview-virtualizer") ?? null;
+    scrollContainerRef.current = nextScroller;
+    setScrollContainer(nextScroller);
   };
   const selectionFrameRef = useRef<number | null>(null);
+  const suppressRatioEmitRef = useRef(false);
+  const lastAppliedScrollRatioIdRef = useRef<number | null>(null);
+  const onScrollRatioChangeEvent = useEffectEvent((ratio: number) => {
+    onScrollRatioChange?.(ratio);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to scroll events on the virtualizer container for split preview sync
+  useEffect(() => {
+    if (!scrollContainer || !onScrollRatioChange) return;
+    const handleScroll = () => {
+      if (suppressRatioEmitRef.current) return;
+      const maxScroll = scrollContainer.scrollHeight - scrollContainer.clientHeight;
+      if (maxScroll > 0) {
+        onScrollRatioChangeEvent(Math.max(0, Math.min(1, scrollContainer.scrollTop / maxScroll)));
+      }
+    };
+    scrollContainer.addEventListener("scroll", handleScroll, { passive: true });
+    return () => scrollContainer.removeEventListener("scroll", handleScroll);
+  }, [onScrollRatioChange, scrollContainer]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes editor scroll position proportionally with the split preview
+  useEffect(() => {
+    const scroller = scrollContainerRef.current;
+    if (
+      !scroller ||
+      !externalScrollRatio ||
+      lastAppliedScrollRatioIdRef.current === externalScrollRatio.requestId
+    ) {
+      return;
+    }
+    lastAppliedScrollRatioIdRef.current = externalScrollRatio.requestId;
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    suppressRatioEmitRef.current = true;
+    scroller.scrollTop = Math.max(0, Math.min(1, externalScrollRatio.ratio)) * maxScroll;
+    requestAnimationFrame(() => {
+      suppressRatioEmitRef.current = false;
+    });
+  }, [externalScrollRatio]);
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
   // Retain file identity for echoed editor changes; only external changes replace the editor's draft.
@@ -1484,6 +1540,11 @@ function RenderedMarkdownSurface({
   workspaceMutationId,
   readOnly,
   onPendingChange,
+  readingTypography,
+  onSubmitSelectionComment,
+  scrollToSlugRequest,
+  onScrollRatioChange,
+  externalScrollRatio,
 }: Omit<
   EditableFileSurfaceProps,
   | "resolvedTheme"
@@ -1497,6 +1558,9 @@ function RenderedMarkdownSurface({
   threadRef: ScopedThreadRef;
   readOnly: boolean;
   workspaceMutationId: string | null;
+  readingTypography?: boolean | undefined;
+  onSubmitSelectionComment?: ((comment: ReviewCommentContext) => void) | undefined;
+  scrollToSlugRequest?: { readonly slug: string; readonly requestId: number } | null | undefined;
 }) {
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
@@ -1519,6 +1583,12 @@ function RenderedMarkdownSurface({
       relativePath={relativePath}
       threadRef={threadRef}
       workspaceMutationId={workspaceMutationId}
+      readingTypography={readingTypography}
+      sourceMarkdown={contents}
+      onSubmitSelectionComment={onSubmitSelectionComment}
+      scrollToSlugRequest={scrollToSlugRequest}
+      onScrollRatioChange={onScrollRatioChange}
+      externalScrollRatio={externalScrollRatio}
       onTaskListChange={onTaskListChange}
     />
   );
@@ -1691,6 +1761,31 @@ function FilePreviewPanelContent({
     dialog,
     Schema.Boolean,
   );
+  const [storedMarkdownMode, setStoredMarkdownMode] = useLocalStorage(
+    dialog ? MARKDOWN_VIEW_MODE_IN_DIALOG_STORAGE_KEY : MARKDOWN_VIEW_MODE_STORAGE_KEY,
+    null,
+    NullableMarkdownViewModeSchema,
+  );
+  const [outlineLineReveal, setOutlineLineReveal] = useState<{
+    readonly path: string;
+    readonly line: number;
+    readonly requestId: number;
+  } | null>(null);
+  const [outlineSlugScroll, setOutlineSlugScroll] = useState<{
+    readonly path: string;
+    readonly slug: string;
+    readonly requestId: number;
+  } | null>(null);
+  const [splitEditorScrollRatio, setSplitEditorScrollRatio] = useState<{
+    readonly ratio: number;
+    readonly requestId: number;
+  } | null>(null);
+  const [splitPreviewScrollRatio, setSplitPreviewScrollRatio] = useState<{
+    readonly ratio: number;
+    readonly requestId: number;
+  } | null>(null);
+  const outlineRequestIdRef = useRef(1_000_000);
+  const splitScrollRequestIdRef = useRef(0);
   const [renderBrowserFilePreferred, setRenderBrowserFilePreferred] = useLocalStorage(
     RENDER_BROWSER_FILE_STORAGE_KEY,
     true,
@@ -1719,7 +1814,44 @@ function FilePreviewPanelContent({
     revealLine === null ||
     (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
   const markdownRenderable = isMarkdown && (file.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
-  const renderMarkdown = markdownRenderable && renderMarkdownPreferred && revealHandled;
+  const markdownViewMode: MarkdownViewMode =
+    markdownRenderable && revealHandled
+      ? resolveMarkdownViewMode(storedMarkdownMode, renderMarkdownPreferred)
+      : "source";
+  const renderMarkdown = markdownRenderable && markdownViewMode === "reading";
+  const splitMarkdownView = markdownRenderable && markdownViewMode === "split";
+  const setMarkdownViewMode = (mode: MarkdownViewMode) => {
+    setStoredMarkdownMode(mode);
+    const renderedNext = mode !== "source";
+    setRenderMarkdownPreferred(renderedNext);
+    setHandledReveal(
+      renderedNext && relativePath !== null
+        ? { path: relativePath, requestId: revealRequestId }
+        : null,
+    );
+    if (renderedNext && !dialog && requestedPath !== null && attachment === undefined) {
+      useRightPanelStore.getState().settleFileReveal(threadRef, requestedPath, revealRequestId);
+    }
+  };
+  const handleOutlineSelect = (heading: MarkdownOutlineHeading) => {
+    if (!previewPath) return;
+    const requestId = ++outlineRequestIdRef.current;
+    if (markdownViewMode === "source" || markdownViewMode === "split") {
+      setOutlineLineReveal({ path: previewPath, line: heading.line, requestId });
+    }
+    if (markdownViewMode === "reading" || markdownViewMode === "split") {
+      setOutlineSlugScroll({ path: previewPath, slug: heading.slug, requestId });
+    }
+  };
+  const submitMarkdownSelectionComment = useStableCallback((comment: ReviewCommentContext) => {
+    addReviewComment(composerDraftTarget, comment);
+  });
+  const handleEditorScrollRatio = useStableCallback((ratio: number) => {
+    setSplitEditorScrollRatio({ ratio, requestId: ++splitScrollRequestIdRef.current });
+  });
+  const handlePreviewScrollRatio = useStableCallback((ratio: number) => {
+    setSplitPreviewScrollRatio({ ratio, requestId: ++splitScrollRequestIdRef.current });
+  });
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
   const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
   const renderTable = tableDelimiter !== null && renderTablePreferred && revealHandled;
@@ -1879,7 +2011,14 @@ function FilePreviewPanelContent({
       ? () => downloadFile(cwd, absolutePath)
       : null;
   const positionKey = useContext(PreviewPositionKey);
-  const fileLineReveal = useFileLineReveal(relativePath, positionKey, revealLine, revealRequestId);
+  const activeOutlineLineReveal =
+    outlineLineReveal !== null && outlineLineReveal.path === previewPath ? outlineLineReveal : null;
+  const fileLineReveal = useFileLineReveal(
+    relativePath,
+    positionKey,
+    activeOutlineLineReveal?.line ?? revealLine,
+    activeOutlineLineReveal?.requestId ?? revealRequestId,
+  );
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
     canReadFiles &&
@@ -2035,7 +2174,17 @@ function FilePreviewPanelContent({
               <WrapTextIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
-          {canToggleRendered && renderedMode ? (
+          {canToggleRendered && renderedMode === "markdown" ? (
+            <div className="flex shrink-0 items-center gap-1">
+              {file.data ? (
+                <MarkdownOutlinePopover
+                  markdown={file.data.contents}
+                  onSelectHeading={handleOutlineSelect}
+                />
+              ) : null}
+              <MarkdownModeToggle mode={markdownViewMode} onModeChange={setMarkdownViewMode} />
+            </div>
+          ) : canToggleRendered && renderedMode ? (
             <FileSurfaceAction
               label={renderedToggleLabel(renderedMode, rendered, m)}
               pressed={rendered}
@@ -2113,37 +2262,34 @@ function FilePreviewPanelContent({
           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
         </div>
       ) : null}
-      {relativePath && file.changedOnDisk ? (
-        <div
-          role="status"
-          className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5 text-xs"
-        >
-          <span className="min-w-48 flex-1 text-muted-foreground">
-            <T>The file changed on disk while you were editing. Saving replaces that change.</T>
-          </span>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={!canWriteFiles || file.isOverwriting}
-            onClick={() =>
-              saveOverChangedFile({ environmentId, cwd, relativePath }, handlePendingChange)
-            }
-          >
-            <T>Save</T>
-          </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={file.isOverwriting}
-            onClick={() => {
-              dropFileDraft({ environmentId, cwd, relativePath });
-              handlePendingChange(relativePath, false);
-              file.refresh();
-            }}
-          >
-            <T>Load the file and drop my changes</T>
-          </Button>
-        </div>
+      {relativePath && file.changedOnDisk && file.data ? (
+        <ParagraphConflictBanner
+          baseText={file.baseContents ?? ""}
+          localText={file.data.contents}
+          diskText={
+            file.diskData && file.diskData.contents !== file.data.contents
+              ? file.diskData.contents
+              : (file.diskData?.contents ?? null)
+          }
+          canWriteFiles={canWriteFiles}
+          isOverwriting={file.isOverwriting}
+          onApplyMerged={(mergedText, diskText) =>
+            applyMergedFile(
+              { environmentId, cwd, relativePath },
+              mergedText,
+              diskText,
+              handlePendingChange,
+            )
+          }
+          onOverwriteAll={() =>
+            saveOverChangedFile({ environmentId, cwd, relativePath }, handlePendingChange)
+          }
+          onDropDraft={() => {
+            dropFileDraft({ environmentId, cwd, relativePath });
+            handlePendingChange(relativePath, false);
+            file.refresh();
+          }}
+        />
       ) : null}
       {previewPath &&
       attachment === undefined &&
@@ -2372,8 +2518,89 @@ function FilePreviewPanelContent({
                 readOnly={
                   file.data.truncated || file.data.readOnly === true || isHostFile || !canWriteFiles
                 }
+                readingTypography
+                onSubmitSelectionComment={submitMarkdownSelectionComment}
+                scrollToSlugRequest={
+                  outlineSlugScroll !== null && outlineSlugScroll.path === previewPath
+                    ? outlineSlugScroll
+                    : null
+                }
                 onPendingChange={handlePendingChange}
               />
+            ) : isMarkdown && splitMarkdownView ? (
+              <div
+                data-markdown-split-view=""
+                className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-border/60 overflow-hidden md:grid-cols-2 md:divide-x md:divide-y-0"
+              >
+                <div className="flex min-h-0 min-w-0 flex-col overflow-hidden">
+                  {file.data.truncated ||
+                  file.data.readOnly === true ||
+                  isHostFile ||
+                  !canWriteFiles ? (
+                    <WorkspaceSourcePreview
+                      key={`${threadRef.threadId}:${relativePath}:split-source`}
+                      cwd={cwd}
+                      name={relativePath}
+                      text={file.data.contents}
+                      onPostRender={fileLineReveal("codeView")}
+                      wordWrap={wordWrap}
+                      onQuoteSelection={(selection) =>
+                        quoteReadOnlySelection(relativePath, selection)
+                      }
+                    />
+                  ) : (
+                    <DiffWorkerPoolProvider>
+                      <EditableFileSurface
+                        key={`${threadRef.threadId}:${relativePath}:${resolvedTheme}:split-editor`}
+                        environmentId={environmentId}
+                        projectId={projectId}
+                        cwd={cwd}
+                        relativePath={relativePath}
+                        composerDraftTarget={composerDraftTarget}
+                        contents={file.data.contents}
+                        resolvedTheme={resolvedTheme}
+                        revealRequestId={activeOutlineLineReveal?.requestId ?? revealRequestId}
+                        wordWrap={wordWrap}
+                        onPostRender={fileLineReveal("virtualizer")}
+                        onPendingChange={handlePendingChange}
+                        onEditorChange={handleEditorChangeStable}
+                        onScrollRatioChange={handleEditorScrollRatio}
+                        externalScrollRatio={splitPreviewScrollRatio}
+                      />
+                    </DiffWorkerPoolProvider>
+                  )}
+                </div>
+                <div className="flex min-h-0 min-w-0 flex-col overflow-hidden">
+                  <RenderedMarkdownSurface
+                    key={`${relativePath}:split-preview`}
+                    environmentId={environmentId}
+                    cwd={cwd}
+                    relativePath={relativePath}
+                    threadRef={threadRef}
+                    contents={file.data.contents}
+                    workspaceMutationId={withRefreshRevision(
+                      workspaceMutationId,
+                      fileRefreshRevision,
+                    )}
+                    readOnly={
+                      file.data.truncated ||
+                      file.data.readOnly === true ||
+                      isHostFile ||
+                      !canWriteFiles
+                    }
+                    readingTypography
+                    onSubmitSelectionComment={submitMarkdownSelectionComment}
+                    scrollToSlugRequest={
+                      outlineSlugScroll !== null && outlineSlugScroll.path === previewPath
+                        ? outlineSlugScroll
+                        : null
+                    }
+                    onScrollRatioChange={handlePreviewScrollRatio}
+                    externalScrollRatio={splitEditorScrollRatio}
+                    onPendingChange={handlePendingChange}
+                  />
+                </div>
+              </div>
             ) : tableDelimiter && renderTable ? (
               <DelimitedTablePreview
                 key={`${threadRef.threadId}:${relativePath}`}
@@ -2415,6 +2642,16 @@ function FilePreviewPanelContent({
               </DiffWorkerPoolProvider>
             )
           ) : null}
+          {isMarkdown && previewPath && file.data && !showsLargeText ? (
+            <ManuscriptStatusBar
+              markdown={file.data.contents}
+              pendingSave={selectedFilePending}
+              changedOnDisk={file.changedOnDisk}
+              readOnly={
+                file.data.truncated || file.data.readOnly === true || isHostFile || !canWriteFiles
+              }
+            />
+          ) : null}
         </div>
         {showExplorer ? (
           <FileExplorerPane resizable={Boolean(previewPath)}>
@@ -2439,6 +2676,7 @@ function FilePreviewPanelContent({
                 selectedPathRevealId={revealRequestId}
                 onOpenFile={onOpenFile}
                 onOpenFilePreview={(path) => {
+                  setStoredMarkdownMode("reading");
                   setRenderMarkdownPreferred(true);
                   onOpenFile(path);
                 }}
