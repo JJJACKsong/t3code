@@ -3012,6 +3012,92 @@ export const layer: Layer.Layer<
       },
     );
 
+    const notifyInheritedWork = Effect.fn("RoomService.notifyInheritedWork")(function* (
+      parent: ThreadId,
+      child: OrchestrationV2Subagent,
+    ) {
+      const remote = child.remoteChild;
+      if (
+        !remote ||
+        child.taskboardEnvironmentId !== localEnvironmentId ||
+        child.taskboardTaskId === undefined ||
+        (child.result == null && !remote.waitingForInput && !remote.pendingRequests?.length)
+      )
+        return;
+      const id = child.taskboardTaskId;
+      const room = yield* store.retiredDirector(localEnvironmentId, parent, id);
+      if (room) {
+        const lead = (yield* store.listSeats(room.id)).find(
+          (seat) => seat.seatId === room.leadSeatId,
+        );
+        if (lead && (yield* claimedCard(lead, id))) {
+          const requests = child.result == null ? remote.pendingRequests : undefined;
+          const fallbackQuestionKey =
+            child.result == null ? ":legacy:" + DateTime.formatIso(child.updatedAt) : "";
+          for (const request of requests?.length ? requests : [undefined]) {
+            const inserted = yield* store.appendEntryIfAbsent({
+              id: ((child.result == null ? "director-question:" : "director-result:") +
+                room.id +
+                ":" +
+                parent +
+                ":" +
+                child.id +
+                (request
+                  ? ":" + request.kind + ":" + request.requestId
+                  : fallbackQuestionKey)) as ProjectRoomEntry["id"],
+              roomId: room.id,
+              kind: "system",
+              fromHandle: "system",
+              toHandles: [lead.handle],
+              wokenHandles: [],
+              visibility: "private",
+              injectToDelta: true,
+              sourceThreadId: parent,
+              text:
+                "#" +
+                id +
+                (child.result == null
+                  ? request?.kind === "approval"
+                    ? " 远端任务待审批，请由有权限的审批人在执行端处理。"
+                    : " 远端任务等待答复，请查看执行会话。"
+                  : " 远端任务已返回（" + child.status + "），请在看板核验。") +
+                " task_status " +
+                child.id,
+              now: yield* nowIso,
+            });
+            if (inserted) yield* publishUpdate(room.id);
+          }
+        }
+      }
+    });
+
+    // A worker may already be waiting when the transfer commits, with no further event until answered.
+    const backfillDirectorQuestions = Effect.fn("RoomService.backfillDirectorQuestions")(function* (
+      current: ThreadId,
+    ) {
+      for (const parent of yield* store.directorSources(localEnvironmentId, current)) {
+        const records = yield* threads
+          .getThreadRecords(parent, ["subagents"])
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Cannot read inherited Director work", cause).pipe(Effect.as(null)),
+            ),
+          );
+        if (!records || records.thread.deletedAt !== null) continue;
+        for (const child of records.subagents) {
+          if (
+            child.threadId === parent &&
+            child.origin === "app_owned" &&
+            child.childThreadId === null &&
+            child.result == null &&
+            isOrchestrationV2WorkActive(child.status)
+          ) {
+            yield* notifyInheritedWork(parent, child);
+          }
+        }
+      }
+    });
+
     const transferDirector = Effect.fn("RoomService.transferDirector")(function* (
       input: Parameters<RoomServiceShape["updateSeat"]>[0],
     ) {
@@ -3095,6 +3181,7 @@ export const layer: Layer.Layer<
               ),
             );
         }
+        yield* backfillDirectorQuestions(target.id);
         yield* publishUpdate(room.id);
       }).pipe(Effect.uninterruptible);
       return yield* buildSnapshot(room.id);
@@ -5379,61 +5466,8 @@ export const layer: Layer.Layer<
       stored: OrchestrationV2StoredEvent,
     ) {
       const event = stored.event;
-      if (
-        event.type === "subagent.updated" &&
-        event.payload.remoteChild &&
-        (event.payload.result != null || event.payload.remoteChild.waitingForInput === true) &&
-        event.payload.taskboardEnvironmentId === localEnvironmentId &&
-        event.payload.taskboardTaskId !== undefined
-      ) {
-        const id = event.payload.taskboardTaskId;
-        const room = yield* store.retiredDirector(localEnvironmentId, event.threadId, id);
-        if (room) {
-          const lead = (yield* store.listSeats(room.id)).find(
-            (seat) => seat.seatId === room.leadSeatId,
-          );
-          if (lead && (yield* claimedCard(lead, id))) {
-            const requests =
-              event.payload.result == null ? event.payload.remoteChild.pendingRequests : undefined;
-            const fallbackQuestionKey =
-              event.payload.result == null
-                ? ":legacy:" + DateTime.formatIso(event.payload.updatedAt)
-                : "";
-            for (const request of requests?.length ? requests : [undefined]) {
-              const inserted = yield* store.appendEntryIfAbsent({
-                id: ((event.payload.result == null ? "director-question:" : "director-result:") +
-                  room.id +
-                  ":" +
-                  event.threadId +
-                  ":" +
-                  event.payload.id +
-                  (request
-                    ? ":" + request.kind + ":" + request.requestId
-                    : fallbackQuestionKey)) as ProjectRoomEntry["id"],
-                roomId: room.id,
-                kind: "system",
-                fromHandle: "system",
-                toHandles: [lead.handle],
-                wokenHandles: [],
-                visibility: "private",
-                injectToDelta: true,
-                sourceThreadId: event.threadId,
-                text:
-                  "#" +
-                  id +
-                  (event.payload.result == null
-                    ? request?.kind === "approval"
-                      ? " 远端任务待审批，请由有权限的审批人在执行端处理。"
-                      : " 远端任务等待答复，请查看执行会话。"
-                    : " 远端任务已返回（" + event.payload.status + "），请在看板核验。") +
-                  " task_status " +
-                  event.payload.id,
-                now: yield* nowIso,
-              });
-              if (inserted) yield* publishUpdate(room.id);
-            }
-          }
-        }
+      if (event.type === "subagent.updated") {
+        yield* notifyInheritedWork(event.threadId, event.payload);
       }
       const shouldCheckSettlement =
         (event.type === "run.updated" &&

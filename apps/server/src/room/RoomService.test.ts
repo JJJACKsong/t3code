@@ -381,9 +381,9 @@ it.effect(
     }).pipe(Effect.scoped),
 );
 
-it.effect(
-  "keeps distinct waiting rounds from a legacy remote peer without pendingRequests while deduplicating replays",
-  () =>
+it.effect.each(["user_input", "approval", "legacy"] as const)(
+  "backfills a pending %s on takeover and deduplicates replays across two rounds",
+  (kind) =>
     Effect.gen(function* () {
       const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "director-legacy-q-"));
       yield* Effect.addFinalizer(() => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true })));
@@ -406,10 +406,11 @@ it.effect(
           runId: "run:b",
           label: "Linux",
           waitingForInput: true,
+          ...(kind === "legacy" ? {} : { pendingRequests: [{ kind, requestId: "first" }] }),
         },
         status: "waiting",
         result: null as string | null,
-        updatedAt: DateTime.makeUnsafe("2026-12-30T10:00:00.000Z"),
+        updatedAt: DateTime.makeUnsafe("2026-12-30T10:01:00.000Z"),
       };
       const events = yield* Queue.unbounded<unknown>();
       const round2Seen = yield* Deferred.make<void>();
@@ -494,14 +495,21 @@ it.effect(
             threadId: next,
           },
         });
+        const firstKey = kind === "legacy" ? "2026-12-30T10:01:00.000Z" : ":" + kind + ":first";
+        const secondKey = kind === "legacy" ? "2026-12-30T10:05:00.000Z" : ":" + kind + ":second";
+        const initial = db
+          .prepare("SELECT id FROM project_room_entries WHERE id LIKE 'director-question:%'")
+          .all();
+        expect(initial).toHaveLength(1);
+        expect(String(initial[0]?.id)).toContain(firstKey);
         yield* service.startObserver();
-
-        const round1 = {
-          ...baseChild,
-          updatedAt: DateTime.makeUnsafe("2026-12-30T10:01:00.000Z"),
-        };
+        const round1 = baseChild;
         const round2 = {
           ...baseChild,
+          remoteChild: {
+            ...baseChild.remoteChild,
+            ...(kind === "legacy" ? {} : { pendingRequests: [{ kind, requestId: "second" }] }),
+          },
           updatedAt: DateTime.makeUnsafe("2026-12-30T10:05:00.000Z"),
         };
         for (const [sequence, payload] of [
@@ -522,8 +530,8 @@ it.effect(
           )
           .all();
         expect(questions).toHaveLength(2);
-        expect(String(questions[0]?.id)).toContain("2026-12-30T10:01:00.000Z");
-        expect(String(questions[1]?.id)).toContain("2026-12-30T10:05:00.000Z");
+        expect(String(questions[0]?.id)).toContain(firstKey);
+        expect(String(questions[1]?.id)).toContain(secondKey);
         expect(questions.every((q) => q.visibility === "private")).toBe(true);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped),
