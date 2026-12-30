@@ -1,3 +1,4 @@
+import { stableCommandId } from "../../OrchestratorMcpService.ts";
 import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
@@ -884,8 +885,19 @@ const handlers = {
             run.completedAt === null ? null : IsoDateTime.make(DateTime.formatIso(run.completedAt)),
         }));
 
-      const expectedMessageId =
-        input.clientRequestId !== undefined ? `${input.clientRequestId}:msg` : undefined;
+      let expectedMessageId: string | undefined;
+      if (input.clientRequestId !== undefined) {
+        if (threads.sentMessageId) {
+          for (const operation of ["thread-send", "thread-send-attachments"]) {
+            expectedMessageId = yield* threads.sentMessageId(
+              stableCommandId({ scope, operation, requestKey: input.clientRequestId }),
+              input.threadId,
+            );
+            if (expectedMessageId) break;
+          }
+        }
+        expectedMessageId ??= `${input.clientRequestId}:msg`;
+      }
       const matchedMessage =
         expectedMessageId !== undefined && Array.isArray(records.messages)
           ? records.messages.find((m) => m.id === expectedMessageId)

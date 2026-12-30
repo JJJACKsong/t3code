@@ -95,6 +95,29 @@ const ENV_ID = EnvironmentId.make("env:local");
 const REPO_A = ProjectId.make("proj:repo-a");
 const REPO_B = ProjectId.make("proj:repo-b");
 
+it("keeps unresolved receipts across store recreation without evicting old attempts", () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "room-receipts-"));
+  const filename = NodePath.join(dir, "rooms.sqlite");
+  let db = new NodeSqlite.DatabaseSync(filename);
+  try {
+    const first = makeRoomStoreFromDatabase(db).ownerReceipts;
+    for (let i = 0; i < 514; i++)
+      expect(first.beginSubmission(String(i), "digest", "peer", "target")).toBe(true);
+    db.close();
+    db = new NodeSqlite.DatabaseSync(filename);
+    const next = makeRoomStoreFromDatabase(db).ownerReceipts;
+    expect(next.beginSubmission("0", "digest", "peer", "target")).toBe(false);
+    expect(next.pendingReceipts.get("0")).toMatchObject({
+      pairingId: "peer",
+      target: "target",
+      runId: null,
+    });
+  } finally {
+    db.close();
+    NodeFS.rmSync(dir, { recursive: true });
+  }
+});
+
 function makeTestStore() {
   const db = new NodeSqlite.DatabaseSync(":memory:");
   let seq = 0;
@@ -309,7 +332,18 @@ it.effect(
         expect((yield* projected.get({ id: 1 })).remoteWork).toHaveLength(1);
         yield* service.startObserver();
 
-        const waiting = { ...child, remoteChild: { ...child.remoteChild, waitingForInput: true } };
+        const waiting = {
+          ...child,
+          remoteChild: {
+            ...child.remoteChild,
+            waitingForInput: true,
+            pendingRequests: [
+              { kind: "user_input", requestId: "one" },
+              { kind: "approval", requestId: "two" },
+              { kind: "approval", requestId: "three" },
+            ],
+          },
+        };
         for (const sequence of [2, 3]) {
           yield* Queue.offer(events, {
             sequence,
@@ -322,7 +356,8 @@ it.effect(
             "SELECT visibility,text FROM project_room_entries WHERE id LIKE 'director-question:%'",
           )
           .all();
-        expect(questions).toHaveLength(1);
+        expect(questions).toHaveLength(3);
+        expect(questions.filter((q) => String(q.text).includes("待审批"))).toHaveLength(2);
         expect(questions[0]?.visibility).toBe("private");
         expect(questions[0]?.text).toContain("child:1");
         child.status = "completed";
@@ -1848,7 +1883,7 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           }),
       } as never);
       const acceptedRemoteIds = new Set<string>();
-      let failOwnerSend = false;
+
       let failRemoteBind = false;
       let failRemoteRead = false;
       let failRemoteInterrupt = false;
@@ -2033,13 +2068,16 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
                 contextUsage: remoteContextUsage,
                 completedRuns: remoteCompletedRuns,
                 trackedRun:
-                  input.arguments.trackedRunId !== undefined
-                    ? {
-                        runId: input.arguments.trackedRunId,
-                        status: remoteTrackedStatus,
-                        providerThreadId: "pt:b2",
-                      }
-                    : null,
+                  acceptedUploads.has(input.arguments.clientRequestId) ||
+                  acceptedRemoteIds.has(input.arguments.clientRequestId)
+                    ? { runId: "run:confirmed", status: "queued", providerThreadId: "pt:b2" }
+                    : input.arguments.trackedRunId !== undefined
+                      ? {
+                          runId: input.arguments.trackedRunId,
+                          status: remoteTrackedStatus,
+                          providerThreadId: "pt:b2",
+                        }
+                      : null,
               };
             }
             if (input.tool === "t3_attachment_prepare_upload")
@@ -2084,11 +2122,7 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
                   });
                 }
               }
-              if (failOwnerSend)
-                return yield* new ProjectRoomError({
-                  code: "orchestration_error",
-                  message: "offline",
-                });
+
               return {
                 threadId: input.arguments.threadId,
                 messageId: "msg:b",
@@ -2361,6 +2395,14 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           },
         ])
           expect((yield* Effect.flip(service.agentSendSeat(invalid))).code).toBe("policy_blocked");
+        expect(
+          (yield* Effect.flip(
+            service.agentSendSeat({
+              ...send,
+              assignment: { ...assignment, taskboardRevision: 999 },
+            }),
+          )).code,
+        ).toBe("conflict");
         const assigned = yield* service.agentSendSeat(send);
         expect(assigned.targetEnvironmentId).toBe(ENV_B);
         expect(assigned.entry.visibility).toBe("private");
@@ -2457,7 +2499,6 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         const sends = peerCalls.filter((c) => c.tool === "t3_thread_send_attachments");
         expect(sends.map((c) => [c.arguments.mode, c.arguments.clientRequestId])).toEqual([
           ["queue", "files"],
-          ["queue", "files"],
         ]);
         expect(sentLocal.length).toBe(localBefore);
         const deniedId = createPendingAttachmentId();
@@ -2531,10 +2572,10 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           toHandles: ["lead", "remote-b"],
           clientRequestId: "retry-1",
         };
-        failOwnerSend = true;
+        remoteOnline = false;
         const partial = yield* service.postUserMessage(post);
         expect(partial.skippedHandles).toEqual(["remote-b"]);
-        failOwnerSend = false;
+        remoteOnline = true;
         for (const change of [
           { toHandles: ["lead"] },
           { text: "changed" },
@@ -2566,7 +2607,14 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         };
         const timeout = yield* service.postUserMessage(lost);
         expect(timeout.skippedHandles).toEqual(["remote-b"]);
+        expect(timeout.unconfirmedHandles).toEqual(["remote-b"]);
+        failRemoteRead = true;
+        expect((yield* service.postUserMessage(lost)).skippedHandles).toEqual(["remote-b"]);
+        failRemoteRead = false;
         const confirmed = yield* service.postUserMessage(lost);
+        expect(
+          peerCalls.filter((c) => c.tool === "t3_thread_send" && c.arguments.message === lost.text),
+        ).toHaveLength(1);
         expect(confirmed.entry.id).toBe(timeout.entry.id);
         expect(confirmed.wokenHandles).toEqual(["remote-b"]);
         expect([...acceptedRemoteIds]).toEqual([`room_post:${timeout.entry.id}:${seatB.seatId}`]);

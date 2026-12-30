@@ -734,6 +734,7 @@ export interface ProjectionRecordFilter {
   readonly remoteBoardBinding?: { readonly taskId: number; readonly environmentId: EnvironmentId };
   readonly subagentStatuses?: ReadonlyArray<OrchestrationV2Subagent["status"]>;
   readonly subagentChildThreadIds?: ReadonlyArray<ThreadId>;
+  readonly remoteThread?: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   readonly subagentRemoteResult?: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
@@ -1127,6 +1128,10 @@ export interface ProjectionStoreV2Shape {
    * result yet, or cancelled or stopped here without that stop reaching there,
    * including a Stop after the task had its result.
    */
+  readonly hasUnconfirmedStop?: (
+    environmentId: EnvironmentId,
+    id: number,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly getOpenRemoteDelegatedTasks: Effect.Effect<
     ReadonlyArray<{ readonly parentThreadId: ThreadId; readonly taskId: NodeId }>,
     ProjectionStoreV2Error
@@ -6526,6 +6531,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${filter?.subagentIds === undefined ? sql`` : sql`AND subagent_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentIds)}))`}
               ${filter?.subagentChildThreadIds === undefined ? sql`` : sql`AND child_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentChildThreadIds)}))`}
               ${
+                filter?.remoteThread === undefined
+                  ? sql``
+                  : sql`
+                AND origin='app_owned' AND json_valid(payload_json)
+                AND json_extract(payload_json,'$.remoteChild.environmentId')=${filter.remoteThread.environmentId}
+                AND json_extract(payload_json,'$.remoteChild.threadId')=${filter.remoteThread.threadId}`
+              }
+              ${
                 filter?.subagentRemoteResult === undefined
                   ? sql``
                   : sql`
@@ -6558,7 +6571,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ${
               filter?.remoteBoardBinding === undefined
                 ? sql`ORDER BY COALESCE(started_at, ''), subagent_id ASC`
-                : sql`ORDER BY (status IN ('pending','running','waiting')) DESC, started_at DESC, subagent_id DESC LIMIT 12`
+                : sql`ORDER BY (status IN ('pending','running','waiting')) DESC, started_at DESC, subagent_id DESC`
             }
           `
               : sql<PayloadRow>`
@@ -15109,6 +15122,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
+      hasUnconfirmedStop: (env, id) =>
+        sql`SELECT 1 FROM orchestration_v2_projection_subagents
+       WHERE ${sql.literal(REMOTE_DELEGATED_TASK_CONDITION)}
+       AND ${sql.literal(OPEN_REMOTE_DELEGATED_TASK)}=1
+       AND json_extract(payload_json,'$.taskboardEnvironmentId')=${env}
+       AND json_extract(payload_json,'$.taskboardTaskId')=${id}
+       AND (status IN ('cancelled','interrupted') OR json_type(payload_json,'$.remoteChild.stoppedThere')='false')
+       LIMIT 1`.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.map((rows) => rows.length > 0),
+          Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+        ),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),

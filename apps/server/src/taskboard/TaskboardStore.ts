@@ -1,3 +1,4 @@
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import * as TaskboardContract from "@t3tools/contracts/taskboard";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -67,6 +68,9 @@ const selectTask = `SELECT ${Object.entries(taskColumns)
   .join(", ")},
   (SELECT COUNT(*) FROM task_events e WHERE e.task_id=t.id AND e.kind IN ('claim','handoff')) AS "relayCount",
   (SELECT COUNT(*) FROM task_events e WHERE e.task_id=t.id AND e.kind='commit') AS "commitCount" FROM tasks t`;
+const detailJson = Schema.fromJsonString(TaskboardContract.TaskboardDetail);
+const encodeDetail = Schema.encodeEffect(detailJson);
+const decodeDetail = Schema.decodeEffect(detailJson);
 const isTaskboardError = Schema.is(TaskboardContract.TaskboardError);
 const storageError = (cause: unknown) =>
   isTaskboardError(cause)
@@ -187,6 +191,7 @@ const make = Effect.gen(function* () {
   yield* sql`CREATE INDEX IF NOT EXISTS task_links_to ON task_links(to_id, kind)`;
   yield* sql`CREATE TABLE IF NOT EXISTS taskboard_revision (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL)`;
   yield* sql`INSERT OR IGNORE INTO taskboard_revision VALUES (1, 0)`;
+  yield* sql`CREATE TABLE IF NOT EXISTS taskboard_receipts (request_id TEXT PRIMARY KEY, digest TEXT NOT NULL, detail TEXT NOT NULL)`;
   const getTaskLinks = Effect.fn("TaskboardStore.getTaskLinks")(function* (id: number) {
     return yield* sql<TaskboardContract.TaskboardLinkedTask>`
       SELECT
@@ -229,7 +234,10 @@ const make = Effect.gen(function* () {
         yield* sql<TaskboardContract.TaskboardEvent>`SELECT id, task_id AS "taskId", kind, actor, thread_id AS "threadId",
       thread_title AS "threadTitle", env_id AS "envId", repo, commit_sha AS "commitSha", pr_url AS "prUrl", message,
       created_at AS "createdAt" FROM task_events WHERE task_id=${input.id} ORDER BY id`;
-      return { task, events, links };
+      const [current] = yield* sql<{
+        revision: number;
+      }>`SELECT revision FROM taskboard_revision WHERE id=1`;
+      return { task, events, links, revision: current?.revision };
     },
     sql.withTransaction,
     Effect.mapError(storageError),
@@ -384,7 +392,27 @@ const make = Effect.gen(function* () {
   });
   const mutate = Effect.fn("TaskboardStore.mutate")(
     function* (mutation: Mutation) {
-      yield* decodeMutation(mutation).pipe(Effect.mapError(invalidInput));
+      const decoded = yield* decodeMutation(mutation).pipe(Effect.mapError(invalidInput));
+      const key = "clientRequestId" in decoded.input ? decoded.input.clientRequestId : undefined;
+      const digest = key ? canonicalJsonDigest(decoded) : "";
+      if (key) {
+        const [receipt] = yield* sql<{
+          digest: string;
+          detail: string;
+        }>`SELECT digest,detail FROM taskboard_receipts WHERE request_id=${key}`;
+        if (receipt) {
+          if (receipt.digest !== digest)
+            return yield* new TaskboardContract.TaskboardError({ reason: "invalid_input" });
+          return yield* decodeDetail(receipt.detail).pipe(Effect.mapError(storageError));
+        }
+      }
+      if ("expectedRevision" in decoded.input && decoded.input.expectedRevision !== undefined) {
+        const [current] = yield* sql<{
+          revision: number;
+        }>`SELECT revision FROM taskboard_revision WHERE id=1`;
+        if (current?.revision !== decoded.input.expectedRevision)
+          return yield* new TaskboardContract.TaskboardError({ reason: "revision_conflict" });
+      }
       const at = DateTime.formatIso(yield* DateTime.now);
       let id: number;
       if (mutation.kind === "linkAdd" || mutation.kind === "linkRemove") {
@@ -560,7 +588,10 @@ const make = Effect.gen(function* () {
         }
       }
       yield* sql`UPDATE taskboard_revision SET revision=revision+1 WHERE id=1`;
-      return yield* get({ id });
+      const detail = yield* get({ id });
+      if (key)
+        yield* sql`INSERT INTO taskboard_receipts VALUES (${key},${digest},${yield* encodeDetail(detail).pipe(Effect.mapError(storageError))})`;
+      return detail;
     },
     sql.withTransaction,
     Effect.mapError(storageError),

@@ -3438,6 +3438,8 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+      if (remoteDelegation.guardBoard)
+        yield* remoteDelegation.guardBoard(input.taskboardTaskId, input.taskboardRevision);
       const targetProjectId = input.target?.projectId ?? parent.thread.projectId;
       const otherProject =
         targetProjectId === parent.thread.projectId
@@ -4597,7 +4599,10 @@ const make = Effect.gen(function* () {
         input.untilDelegatedWorkSettled &&
         result.run &&
         (result.timedOut || result.pendingQuestionRequestIds !== undefined) &&
-        (status === "running" || status === "waiting" || result.pendingQuestionRequestIds?.length)
+        (status === "running" ||
+          status === "waiting" ||
+          result.pendingQuestionRequestIds?.length ||
+          result.pendingApprovalRequestIds?.length)
       ) {
         const plan = yield* threadManagement
           .getThreadRecords(input.threadId, ["plans"], { currentStepRunId: result.run.id })
@@ -4627,7 +4632,12 @@ const make = Effect.gen(function* () {
         status,
         ...(result.pendingQuestionRequestIds === undefined
           ? {}
-          : { pendingQuestionRequestIds: result.pendingQuestionRequestIds }),
+          : {
+              pendingQuestionRequestIds: result.pendingQuestionRequestIds,
+              ...(result.pendingApprovalRequestIds?.length
+                ? { pendingApprovalRequestIds: result.pendingApprovalRequestIds }
+                : {}),
+            }),
         timedOut: result.timedOut,
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined

@@ -507,6 +507,7 @@ export const ProjectRoomPostMessageResult = Schema.Struct({
   entry: ProjectRoomEntry,
   wokenHandles: Schema.Array(Schema.String),
   skippedHandles: Schema.Array(Schema.String),
+  unconfirmedHandles: Schema.optional(Schema.Array(Schema.String)),
   snapshot: ProjectRoomSnapshot,
 });
 export type ProjectRoomPostMessageResult = typeof ProjectRoomPostMessageResult.Type;

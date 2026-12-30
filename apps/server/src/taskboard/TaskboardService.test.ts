@@ -93,3 +93,28 @@ it.effect("serializes linkAdd/linkRemove and publishes updated linkSummary snaps
     expect(afterRemove[0]?.tasks.find((t) => t.id === t1)?.linkSummary.blockedByCount).toBe(0);
   }).pipe(Effect.provide(layer)),
 );
+it.effect(
+  "replays accepted board writes before checking stale revisions and rejects key reuse",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* Service.TaskboardService;
+      const create = { title: "retry", clientRequestId: "create" };
+      const original = yield* service.create(create);
+      const id = original.task.id;
+      const note = { id, clientRequestId: "note", expectedRevision: 1, message: "once" };
+      const first = yield* service.note(note);
+      expect(yield* service.note(note)).toEqual(first);
+      expect((yield* Effect.flip(service.note({ ...note, message: "changed" }))).reason).toBe(
+        "invalid_input",
+      );
+      expect(
+        (yield* Effect.flip(service.update({ id, title: "stale", expectedRevision: 1 }))).reason,
+      ).toBe("revision_conflict");
+      const close = { id, summary: "done", expectedRevision: 2, clientRequestId: "close" };
+      const final = yield* service.close(close);
+      expect(yield* service.close(close)).toEqual(final);
+      expect(yield* service.create(create)).toEqual(original);
+      expect(final.events.map((e) => e.kind)).toEqual(["created", "note", "close"]);
+      expect((yield* service.list({ status: "all" })).revision).toBe(3);
+    }).pipe(Effect.provide(layer)),
+);

@@ -25,6 +25,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts/orchestratorMcp";
 import { type ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import * as Board from "../taskboard/TaskboardService.ts";
 import * as Rooms from "../room/RoomStore.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -118,6 +119,16 @@ const RemoteCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 export class RemoteDelegation extends Context.Service<
   RemoteDelegation,
   {
+    readonly guardBoard?: (
+      id: number | undefined,
+      revision: number | undefined,
+    ) => Effect.Effect<void, OrchestratorMcpFailure>;
+    readonly guardSend?: (
+      parent: ThreadId,
+      env: EnvironmentId,
+      thread: ThreadId,
+      revision: number | undefined,
+    ) => Effect.Effect<void, OrchestratorMcpFailure>;
     readonly delegate: (
       scope: ThreadScope,
       input: OrchestratorMcpDelegateTaskInput & {
@@ -135,7 +146,10 @@ export class RemoteDelegation extends Context.Service<
     readonly followUp: (
       scope: McpInvocationContext.McpInvocationScope,
       environmentId: EnvironmentId,
-      request: Pick<OrchestratorMcpThreadSendInput, "message" | "clientRequestId">,
+      request: Pick<
+        OrchestratorMcpThreadSendInput,
+        "message" | "clientRequestId" | "taskboardRevision"
+      >,
       sent: OrchestratorMcpThreadSendResult,
     ) => Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
     /**
@@ -297,6 +311,62 @@ const make = Effect.gen(function* () {
     return chosen.providerInstanceId;
   });
 
+  const board = yield* Effect.serviceOption(Board.TaskboardService);
+  const refused = (message: string) =>
+    new OrchestratorMcpFailure({ code: "invalid_request", message });
+  const guardBoard = Effect.fn("RemoteDelegation.guardBoard")(function* (
+    id: number | undefined,
+    revision: number | undefined,
+  ) {
+    if (id === undefined) {
+      if (revision !== undefined)
+        return yield* refused("Taskboard revision requires a bound card.");
+      return;
+    }
+    if (
+      projections.hasUnconfirmedStop &&
+      (yield* projections
+        .hasUnconfirmedStop(hereId, id)
+        .pipe(Effect.mapError(() => refused("Cannot verify remote stop."))))
+    )
+      return yield* refused(
+        `Remote stop unconfirmed for #${id}. Confirm the remote task has stopped before reassigning.`,
+      );
+    if (Option.isNone(board)) {
+      if (revision !== undefined) return yield* refused("Taskboard unavailable.");
+      return;
+    }
+    const detail = yield* board.value
+      .get({ id })
+      .pipe(Effect.mapError(() => refused(`Cannot verify taskboard card #${id}.`)));
+    if (
+      detail.task.status === "done" ||
+      detail.task.status === "parked" ||
+      (revision !== undefined && detail.revision !== revision)
+    )
+      return yield* refused(
+        `Stale taskboard dispatch #${id}: ${detail.task.status}, revision ${detail.revision}. Refresh before retrying.`,
+      );
+  });
+  const guardSend = Effect.fn("RemoteDelegation.guardSend")(function* (
+    parent: ThreadId,
+    env: EnvironmentId,
+    thread: ThreadId,
+    revision: number | undefined,
+  ) {
+    const records = yield* threads
+      .getThreadRecords(parent, ["subagents"], {
+        remoteThread: { environmentId: env, threadId: thread },
+      })
+      .pipe(Effect.mapError(() => refused("Cannot verify follow-up.")));
+    const task = records.subagents.findLast(
+      (child) =>
+        child.remoteChild?.environmentId === env &&
+        child.remoteChild.threadId === thread &&
+        child.taskboardEnvironmentId === hereId,
+    );
+    yield* guardBoard(task?.taskboardTaskId, revision);
+  });
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
     function* (scope, input) {
       const parent = yield* threads
@@ -327,6 +397,8 @@ const make = Effect.gen(function* () {
         });
       }
       const parentNodeId = parentRun.rootNodeId;
+      // Reject an owed stop even when the link is offline. Recheck after remote project resolution.
+      yield* guardBoard(input.taskboardTaskId, input.taskboardRevision);
       const { target } = input;
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
@@ -393,6 +465,7 @@ const make = Effect.gen(function* () {
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
+      yield* guardBoard(input.taskboardTaskId, input.taskboardRevision);
       const launched = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
           projectId,
@@ -451,6 +524,7 @@ const make = Effect.gen(function* () {
           parentRunId: parentRun.id,
           parentNodeId,
           task,
+          taskboardRevision: input.taskboardRevision,
           taskboardTaskId: input.taskboardTaskId,
           taskboardEnvironmentId: input.taskboardTaskId === undefined ? undefined : hereId,
           recoveryCount: input.recoveryCount,
@@ -520,12 +594,13 @@ const make = Effect.gen(function* () {
         .getThreadRecords(parentThreadId, ["runs", "subagents"], {
           runStatuses: ThreadManagement.ACTIVE_RUN_STATUSES,
           includeLatestExecutedRun: true,
+          remoteThread: { environmentId, threadId: sent.threadId },
         })
         .pipe(Effect.orElseSucceed(() => undefined));
       const isThere = (task: OrchestrationV2Subagent) =>
         task.remoteChild?.environmentId === environmentId &&
         task.remoteChild.threadId === sent.threadId;
-      const finished = parent?.subagents.find((task) => isThere(task) && task.result !== null);
+      const finished = parent?.subagents.findLast((task) => isThere(task) && task.result !== null);
       // Bound as a follow-up here is: a background caller's foreground run may have ended.
       const parentRun = parent === undefined ? null : followUpOwnerRun(parent.runs);
       if (
@@ -547,6 +622,7 @@ const make = Effect.gen(function* () {
           parentRunId: parentRun.id,
           parentNodeId: parentRun.rootNodeId,
           task: request.message,
+          taskboardRevision: request.taskboardRevision,
           taskboardTaskId: finished.taskboardTaskId,
           taskboardEnvironmentId: finished.taskboardEnvironmentId,
           recoveryCount: finished.recoveryCount,
@@ -843,6 +919,7 @@ const make = Effect.gen(function* () {
     taskId: NodeId,
     known: Set<RuntimeRequestId>,
     pending: readonly RuntimeRequestId[],
+    approvals: readonly RuntimeRequestId[] = [],
   ) {
     const prefix = remoteQuestionPrefix(taskId);
     for (const id of known) {
@@ -873,8 +950,10 @@ const make = Effect.gen(function* () {
       task.taskboardEnvironmentId === hereId &&
       task.taskboardTaskId !== undefined &&
       (yield* rooms.value.retiredDirector(hereId, parentThreadId, task.taskboardTaskId))
-    )
+    ) {
+      for (const id of pending) known.add(id);
       return;
+    }
     for (const id of pending) {
       if (known.has(id)) continue;
       if (thread.archivedAt !== null || thread.deletedAt !== null) {
@@ -886,12 +965,16 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(`server:${prefix}${id}`),
         threadId: parentThreadId,
         messageId: MessageId.make(`message:${prefix}${id}`),
-        text: remoteQuestionNotice(taskId, remote.environmentId, remote.threadId, id),
+        text: approvals.includes(id)
+          ? `Delegated task ${taskId} needs approval in ${remote.threadId}. Only the authorized approver there can respond. Request ${id}.`
+          : remoteQuestionNotice(taskId, remote.environmentId, remote.threadId, id),
         notification: {
           source: { kind: "delegated_task", taskIds: [taskId] },
           ...(task.runId === null ? {} : { sourceRunId: task.runId }),
           outcome: "updated",
-          summary: "Delegated task has a question",
+          summary: approvals.includes(id)
+            ? "Delegated task needs approval"
+            : "Delegated task has a question",
           threads: [
             {
               environmentId: remote.environmentId,
@@ -933,6 +1016,13 @@ const make = Effect.gen(function* () {
             if (reason === undefined) return yield* error;
             // Gone there, or no link to reach it by: nothing left to stop there.
             const { task } = yield* readTask(parentThreadId, taskId);
+            // Losing a link is never evidence that a cancelled board worker stopped.
+            if (
+              task?.taskboardTaskId !== undefined &&
+              task.result !== null &&
+              task.remoteChild?.stoppedThere !== true
+            )
+              return yield* error;
             const stopCount = task?.remoteChild?.stopCount;
             yield* complete(parentThreadId, taskId, "failed", reason, "stopped", stopCount);
             return true;
@@ -1012,6 +1102,12 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
+        if (
+          task.taskboardTaskId !== undefined &&
+          task.status === "cancelled" &&
+          !(yield* confirmedStop(scope, task))
+        )
+          return yield* refused("Remote stop unconfirmed.");
         yield* complete(
           parentThreadId,
           taskId,
@@ -1023,6 +1119,20 @@ const make = Effect.gen(function* () {
         return yield* settled(parentThreadId, taskId);
       }
       return true;
+    }
+    if (task.taskboardTaskId !== undefined && Option.isSome(board)) {
+      const detail = yield* board.value
+        .get({ id: task.taskboardTaskId })
+        .pipe(Effect.mapError(() => refused("Board verification unavailable.")));
+      if (
+        detail.task.status === "done" ||
+        detail.task.status === "parked" ||
+        (task.taskboardRevision !== undefined && detail.revision !== task.taskboardRevision)
+      ) {
+        const reason = `Stale taskboard dispatch #${task.taskboardTaskId}: ${detail.task.status}, revision ${detail.revision}.`;
+        yield* complete(parentThreadId, taskId, "cancelled", reason, undefined, remote.stopCount);
+        return false;
+      }
     }
     const endedHere = threads
       .streamStoredEventsFrom({
@@ -1062,16 +1172,28 @@ const make = Effect.gen(function* () {
       .pipe(Effect.raceFirst(endedHere));
     // The next look reads the result and stops it there.
     if ("endedHere" in waited) return false;
+    const approvals = waited.pendingApprovalRequestIds ?? [];
+    const pendingRequests =
+      waited.pendingQuestionRequestIds === undefined && !approvals.length
+        ? remote.pendingRequests
+        : [
+            ...(waited.pendingQuestionRequestIds ?? []).map((requestId) => ({
+              requestId,
+              kind: "user_input" as const,
+            })),
+            ...approvals.map((requestId) => ({ requestId, kind: "approval" as const })),
+          ];
     if (
       task.taskboardTaskId !== undefined &&
       (waited.timedOut || waited.pendingQuestionRequestIds !== undefined)
     ) {
-      const waitingForInput =
-        waited.pendingQuestionRequestIds === undefined
-          ? waited.status === "waiting"
-          : waited.pendingQuestionRequestIds.length > 0;
+      const waitingForInput = pendingRequests?.length
+        ? true
+        : waited.pendingQuestionRequestIds === undefined && waited.status === "waiting";
       const progress = waited.currentStep?.slice(0, 256) ?? "";
       if (
+        canonicalJsonDigest(remote.pendingRequests ?? []) !==
+          canonicalJsonDigest(pendingRequests ?? []) ||
         (remote.waitingForInput ?? false) !== waitingForInput ||
         (task.progress ?? "") !== progress
       ) {
@@ -1082,6 +1204,7 @@ const make = Effect.gen(function* () {
             parentThreadId,
             taskId,
             waitingForInput,
+            pendingRequests,
             progress,
           })
           .pipe(
@@ -1092,7 +1215,13 @@ const make = Effect.gen(function* () {
       }
     }
     if (waited.pendingQuestionRequestIds !== undefined) {
-      yield* syncQuestions(parentThreadId, taskId, questions, waited.pendingQuestionRequestIds);
+      yield* syncQuestions(
+        parentThreadId,
+        taskId,
+        questions,
+        [...waited.pendingQuestionRequestIds, ...approvals],
+        approvals,
+      );
     }
     if (waited.timedOut || waited.pendingQuestionRequestIds !== undefined) {
       if (pending && waited.status !== "queued") {
@@ -1244,6 +1373,18 @@ const make = Effect.gen(function* () {
       );
     });
 
+  const confirmedStop = Effect.fn("RemoteDelegation.confirmedStop")(function* (
+    scope: ThreadScope,
+    task: OrchestrationV2Subagent,
+  ) {
+    const status = yield* runStatus(scope, task);
+    return (
+      status === "cancelled" ||
+      status === "interrupted" ||
+      status === "completed" ||
+      status === "failed"
+    );
+  });
   const cancel: RemoteDelegation["Service"]["cancel"] = Effect.fn("RemoteDelegation.cancel")(
     function* (scope, task, input) {
       const remote = task.remoteChild;
@@ -1262,6 +1403,15 @@ const make = Effect.gen(function* () {
       if (task.result !== null) {
         // Best effort: the result stands whether or not the stop gets there.
         yield* stopThere(there, remote, key, reason).pipe(
+          Effect.andThen(() =>
+            task.taskboardTaskId !== undefined && task.status === "cancelled"
+              ? confirmedStop(scope, task).pipe(
+                  Effect.flatMap((ok) =>
+                    ok ? Effect.void : Effect.fail(refused("Remote stop unconfirmed.")),
+                  ),
+                )
+              : Effect.void,
+          ),
           Effect.andThen(
             complete(
               task.threadId,
@@ -1285,7 +1435,13 @@ const make = Effect.gen(function* () {
       // A link that is gone or a machine that is down still cancels the task
       // here; its follower keeps trying to stop it there, across restarts.
       const unstopped = yield* stopTaskThere(there, remote, key, reason).pipe(
-        Effect.as(undefined),
+        Effect.andThen(() =>
+          task.taskboardTaskId === undefined
+            ? Effect.undefined
+            : confirmedStop(scope, task).pipe(
+                Effect.map((stopped) => (stopped ? undefined : "Remote stop unconfirmed.")),
+              ),
+        ),
         Effect.catch((error) => Effect.succeed(error.message)),
       );
       const cancelled = reason === undefined ? "Cancelled." : `Cancelled: ${reason}`;
@@ -1383,7 +1539,15 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start });
+  return RemoteDelegation.of({
+    guardBoard,
+    guardSend,
+    delegate,
+    followUp,
+    cancel,
+    runStatus,
+    start,
+  });
 });
 
 /** A defect, logged, as a failure, so a retry covers it. */

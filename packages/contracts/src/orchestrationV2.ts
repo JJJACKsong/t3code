@@ -1175,6 +1175,14 @@ const DedupedBodyMarker = Schema.optionalKey(Schema.Literal(true));
  */
 export const OrchestrationV2RemoteTaskChild = Schema.Struct({
   waitingForInput: Schema.optional(Schema.Boolean),
+  pendingRequests: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        requestId: RuntimeRequestId,
+        kind: Schema.Literals(["approval", "user_input"]),
+      }),
+    ),
+  ),
   environmentId: EnvironmentId,
   threadId: ThreadId,
   label: Schema.String,
@@ -1198,6 +1206,7 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
 const taskboardBindingFields = {
+  taskboardRevision: Schema.optional(NonNegativeInt),
   taskboardTaskId: Schema.optional(PositiveInt),
   taskboardEnvironmentId: Schema.optional(EnvironmentId),
   recoveryCount: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
@@ -4394,6 +4403,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     parentThreadId: ThreadId,
     taskId: NodeId,
     waitingForInput: Schema.Boolean,
+    pendingRequests: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          requestId: RuntimeRequestId,
+          kind: Schema.Literals(["approval", "user_input"]),
+        }),
+      ),
+    ),
     progress: Schema.String,
   }),
   /** The queued run there of a pending remote task started: the task runs. */

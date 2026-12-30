@@ -23,6 +23,7 @@ import {
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RoomStore from "../room/RoomStore.ts";
 import * as ToolFailures from "./ToolFailures.ts";
@@ -570,6 +571,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
 ) {
   // Optional so toolkits that never leave this environment build without it.
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
+  const delegation = yield* Effect.serviceOption(RemoteDelegation.RemoteDelegation);
   const handlers: Record<string, unknown> = { ...checked };
   for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
     const tool = toolkit.tools[name];
@@ -614,6 +616,17 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
+        if (name === "t3_thread_send" && scope.thread) {
+          const send =
+            params as import("@t3tools/contracts/orchestratorMcp").OrchestratorMcpThreadSendInput;
+          if (Option.isSome(delegation) && delegation.value.guardSend)
+            yield* delegation.value.guardSend(
+              scope.thread.threadId,
+              target,
+              send.threadId,
+              send.taskboardRevision,
+            );
+        }
         const result = yield* forwarding.value.call(scope, tool, target, {
           ...params,
           environmentId,

@@ -72,6 +72,12 @@ export function withRemoteWork(
           const summary = child.result ?? child.progress ?? "";
           remoteWork.push({
             id: child.id,
+            ...(question && remote.pendingRequests
+              ? { pendingRequests: remote.pendingRequests }
+              : {}),
+            ...(child.startedAt ? { startedAt: DateTime.formatIso(child.startedAt) } : {}),
+            ...(child.completedAt ? { completedAt: DateTime.formatIso(child.completedAt) } : {}),
+            ...(remote.stoppedThere === undefined ? {} : { stoppedThere: remote.stoppedThere }),
             environmentId: remote.environmentId,
             threadId: remote.threadId,
             runId: child.remoteResultRunId ?? remote.runId,
@@ -82,6 +88,14 @@ export function withRemoteWork(
           });
         }
       }
+      const active = (work: TaskboardContract.TaskboardRemoteWork) =>
+        Number(["pending", "running", "waiting"].includes(work.status));
+      remoteWork.sort(
+        (a, b) =>
+          active(b) - active(a) ||
+          (b.startedAt ?? b.updatedAt).localeCompare(a.startedAt ?? a.updatedAt) ||
+          b.id.localeCompare(a.id),
+      );
       return remoteWork.length ? { ...detail, remoteWork } : detail;
     },
   );
@@ -217,9 +231,11 @@ export function relayFor(
                 reason:
                   cause.code === "capability_denied"
                     ? "forbidden"
-                    : cause.code === "invalid_request"
-                      ? "invalid_input"
-                      : "unreachable",
+                    : cause.message.startsWith("Taskboard revision conflict")
+                      ? "revision_conflict"
+                      : cause.code === "invalid_request"
+                        ? "invalid_input"
+                        : "unreachable",
                 cause,
               }),
           ),

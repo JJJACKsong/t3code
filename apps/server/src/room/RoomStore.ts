@@ -1,3 +1,4 @@
+import { makeRoomOwnerReceipts } from "./RoomOwnerReceipts.ts";
 import * as NodeSqlite from "node:sqlite";
 
 import {
@@ -677,6 +678,7 @@ export interface AppendRoomEntryInput {
 }
 
 export interface RoomStoreShape {
+  readonly ownerReceipts: ReturnType<typeof makeRoomOwnerReceipts>;
   readonly createRoomWithLead: (
     input: CreateRoomRecordInput,
   ) => Effect.Effect<
@@ -1471,6 +1473,7 @@ export function makeRoomStoreFromDatabase(
   };
 
   return {
+    ownerReceipts: makeRoomOwnerReceipts(db),
     createRoomWithLead: Effect.fn("RoomStore.createRoomWithLead")(function* (input) {
       const roomId = (input.id ?? `room_${yield* resolveUuid()}`) as RoomId;
       const leadSeatId = (input.leadSeat.seatId ?? `seat_${yield* resolveUuid()}`) as RoomSeatId;

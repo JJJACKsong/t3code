@@ -140,7 +140,7 @@ import {
   linkAttachmentFailure,
   localAttachmentFailure,
 } from "./RoomAttachmentFailure.ts";
-import { makeRoomOwnerReceipts } from "./RoomOwnerReceipts.ts";
+
 import * as Taskboard from "../taskboard/TaskboardService.ts";
 import * as RoomStore from "./RoomStore.ts";
 import { makeOptionalRoomWorkflowBridge } from "./RoomWorkflowBridge.ts";
@@ -392,7 +392,11 @@ export interface AgentRoomSendSeatInput {
   readonly callerEnvironmentId?: EnvironmentId;
   readonly targetHandle: string;
   readonly assignment?:
-    | { readonly taskboardTaskId: number; readonly acceptance: string }
+    | {
+        readonly taskboardTaskId: number;
+        readonly taskboardRevision?: number | undefined;
+        readonly acceptance: string;
+      }
     | undefined;
   readonly text: string;
   readonly visibility?: RoomVisibility | undefined;
@@ -565,7 +569,7 @@ export const layer: Layer.Layer<
         return null;
       const claim = detail.events.findLast((e) => e.kind === "claim" || e.kind === "handoff");
       return claim?.envId === localEnvironmentId && claim.threadId === seat.threadId
-        ? detail.task
+        ? { ...detail.task, revision: detail.revision }
         : null;
     });
     // Keep the original parent for the follower and cancellation record. Never grant access
@@ -645,15 +649,21 @@ export const layer: Layer.Layer<
         const state =
           !live.length && records.some((record) => !record)
             ? "远端状态待核对"
-            : live.some((child) => child.remoteChild?.waitingForInput)
-              ? "待答复"
-              : live.length
-                ? "执行中"
-                : work[0]?.status === "completed"
-                  ? "有回执，待核验"
-                  : work[0]
-                    ? work[0].status
-                    : "";
+            : live.some((child) =>
+                  child.remoteChild?.pendingRequests?.some(
+                    (request) => request.kind === "approval",
+                  ),
+                )
+              ? "待审批"
+              : live.some((child) => child.remoteChild?.waitingForInput)
+                ? "待答复"
+                : live.length
+                  ? "执行中"
+                  : work[0]?.status === "completed"
+                    ? "有回执，待核验"
+                    : work[0]
+                      ? work[0].status
+                      : "";
         const refs = sources.length
           ? (live.length ? live : work)
               .slice(0, 3)
@@ -900,16 +910,16 @@ export const layer: Layer.Layer<
       interactionMode: seat.workspaceMode === "read_only" ? "plan" : "default",
     });
 
-    const { pendingReceipts, rememberReceipt, beginSubmission } = makeRoomOwnerReceipts();
+    const { pendingReceipts, rememberReceipt, beginSubmission } = store.ownerReceipts;
     const remoteSeatCache = new Map<string, CachedRemoteSeatState>();
     const summaryCache = new Map<RoomId, ProjectRoomSummary>();
 
     const deliverToSeat = Effect.fn("RoomService.deliverToSeat")(function* (input: {
+      readonly verifyAssignment?: Effect.Effect<unknown, ProjectRoomError> | undefined;
+      readonly receipt?: { key: string; digest: string } | undefined;
       readonly transfer?: {
         claim: { keep: boolean };
-        digest: string;
-        key: string | undefined;
-        pairingId?: string | undefined;
+
         epoch: Invalidation | undefined;
       };
       readonly directorThreadId?: ThreadId | undefined;
@@ -949,26 +959,66 @@ export const layer: Layer.Layer<
             code: "conflict",
             message: "Director changed before dispatch.",
           });
+        if (input.verifyAssignment) yield* input.verifyAssignment;
         if (!current) return yield* attachmentError("removed", "Seat removed.", "not_found");
         if (current.threadId !== threadId || current.environmentId !== environmentId)
           return yield* attachmentError("changed", "Seat conversation changed.");
       });
+      const receipt = input.receipt;
+      const prior = receipt && pendingReceipts.get(receipt.key);
+      const unknown = () =>
+        attachmentError(
+          "unconfirmed",
+          "Delivery unconfirmed. Check the remote seat before retrying.",
+          "orchestration_error",
+        );
+      if (prior && input.seat.environmentId === localEnvironmentId) return yield* unknown();
       if (input.seat.environmentId !== localEnvironmentId) {
         const { links, mcp } = yield* requirePeerServices().pipe(
-          Effect.mapError((e) => (input.transfer ? linkAttachmentFailure("disabled") : e)),
+          Effect.mapError((e) =>
+            prior ? unknown() : input.transfer ? linkAttachmentFailure("disabled") : e,
+          ),
         );
         const resolved = yield* links
           .resolve(input.seat.environmentId)
           .pipe(
             Effect.mapError((cause) =>
-              input.transfer
-                ? linkAttachmentFailure(cause.reason)
-                : toOrchestrationError(
-                    `Remote environment for @${input.seat.handle} is offline`,
-                    cause,
-                  ),
+              prior
+                ? unknown()
+                : input.transfer
+                  ? linkAttachmentFailure(cause.reason)
+                  : toOrchestrationError(
+                      `Remote environment for @${input.seat.handle} is offline`,
+                      cause,
+                    ),
             ),
           );
+
+        const target = requestDigest([input.seat.environmentId, input.seat.threadId], "", []);
+
+        if (prior && input.clientRequestId) {
+          if (prior.pairingId !== resolved.pairingId || prior.target !== target)
+            return yield* linkAttachmentFailure("pairing_changed");
+          if (input.transfer) input.transfer.claim.keep = true;
+          const state = yield* mcp
+            .call({
+              expectedPairingId: resolved.pairingId,
+              environmentId: input.seat.environmentId,
+              tool: "t3_room_peer_seat_state",
+              arguments: {
+                threadId: input.seat.threadId,
+                limit: 1,
+                clientRequestId: input.clientRequestId,
+              },
+              limits: peerCallLimits(input.seat),
+              success: RoomPeerSeatStateResult,
+            })
+            .pipe(Effect.timeout("3 seconds"), Effect.mapError(unknown));
+          if (!state.trackedRun || state.threadId !== input.seat.threadId) return yield* unknown();
+          return { delivery: "queued" as const, runId: state.trackedRun.runId };
+        }
+        const reserve = () =>
+          !receipt || beginSubmission(receipt.key, receipt.digest, resolved.pairingId, target);
         if (input.attachments?.length) {
           if (Option.isNone(http) || Option.isNone(fs) || Option.isNone(serverConfigOpt))
             return yield* attachmentError("upload", "Attachment upload unavailable.");
@@ -976,8 +1026,7 @@ export const layer: Layer.Layer<
             fileSystem = fs.value,
             { attachmentsDir } = serverConfigOpt.value;
           const { pairingId } = resolved;
-          if (input.transfer?.pairingId !== undefined && input.transfer.pairingId !== pairingId)
-            return yield* linkAttachmentFailure("pairing_changed");
+
           const peer = {
             expectedPairingId: pairingId,
             environmentId: input.seat.environmentId,
@@ -1027,7 +1076,7 @@ export const layer: Layer.Layer<
           yield* checkTarget;
           const transfer = input.transfer;
           if (transfer) transfer.claim.keep = true;
-          const discard = transfer && beginSubmission(transfer.key, transfer.digest, pairingId);
+          if (!reserve()) return yield* unknown();
           const result = yield* mcp
             .call({
               ...peer,
@@ -1046,7 +1095,7 @@ export const layer: Layer.Layer<
               Effect.timeout("1 minute"),
               Effect.mapError((cause) => {
                 const error = peerAttachmentFailure(cause, input.transfer?.claim);
-                if (!transfer?.claim.keep) discard?.();
+                if (receipt && !transfer?.claim.keep) pendingReceipts.delete(receipt.key);
                 return error;
               }),
             );
@@ -1056,9 +1105,11 @@ export const layer: Layer.Layer<
           };
         }
         if (input.directorThreadId || input.seat.role === "lead") yield* checkTarget;
+        if (!reserve()) return yield* unknown();
         const remoteResult = yield* mcp
           .call({
             environmentId: input.seat.environmentId,
+            expectedPairingId: resolved.pairingId,
             tool: "t3_thread_send",
             arguments: {
               threadId: input.seat.threadId,
@@ -1074,10 +1125,12 @@ export const layer: Layer.Layer<
           })
           .pipe(
             Effect.mapError((cause) =>
-              toOrchestrationError(
-                `Failed to deliver message to remote seat @${input.seat.handle}`,
-                cause,
-              ),
+              receipt
+                ? unknown()
+                : toOrchestrationError(
+                    `Failed to deliver message to remote seat @${input.seat.handle}`,
+                    cause,
+                  ),
             ),
           );
         return { delivery: remoteResult.delivery, runId: remoteResult.runId };
@@ -3400,6 +3453,7 @@ export const layer: Layer.Layer<
         }));
 
       const wokenHandles: string[] = [...entry.wokenHandles];
+      const unconfirmedHandles: string[] = [];
       const skippedHandles: string[] = entry.toHandles.filter(
         (handle) =>
           !wokenHandles.includes(handle) && !targetSeats.some((seat) => seat.handle === handle),
@@ -3408,9 +3462,11 @@ export const layer: Layer.Layer<
         if (wokenHandles.includes(seat.handle)) continue;
         const deliveryId = clientRequestId ? `room_post:${entry.id}:${seat.seatId}` : undefined;
         yield* maybeAutoRotateSeatIfNeeded(room, seat).pipe(Effect.orElseSucceed(() => false));
+        const previous = deliveryId ? pendingReceipts.get(deliveryId) : undefined;
         const delivered =
-          (deliveryId && pendingReceipts.get(deliveryId)) ||
+          (previous?.pairingId === undefined ? previous : undefined) ??
           (yield* deliverToSeat({
+            receipt: deliveryId ? { key: deliveryId, digest } : undefined,
             clientRequestId: deliveryId,
             seat,
             text: input.text,
@@ -3428,6 +3484,8 @@ export const layer: Layer.Layer<
             ),
           ));
         if (!delivered) {
+          if (deliveryId && pendingReceipts.get(deliveryId)?.pairingId)
+            unconfirmedHandles.push(seat.handle);
           skippedHandles.push(seat.handle);
           continue;
         }
@@ -3444,7 +3502,13 @@ export const layer: Layer.Layer<
       }
       yield* publishUpdate(room.id);
       const snapshot = yield* buildSnapshot(room.id);
-      return { entry, wokenHandles, skippedHandles, snapshot };
+      return {
+        entry,
+        wokenHandles,
+        skippedHandles,
+        ...(unconfirmedHandles.length ? { unconfirmedHandles } : {}),
+        snapshot,
+      };
     }, serializeOwnerSend);
 
     const feedLead: RoomServiceShape["feedLead"] = Effect.fn("RoomService.feedLead")(
@@ -3885,17 +3949,32 @@ export const layer: Layer.Layer<
           });
         }
 
+        const assignment = input.assignment;
+        const verifyAssignment =
+          assignment &&
+          Effect.gen(function* () {
+            const card = yield* claimedCard(caller, assignment.taskboardTaskId);
+            if (
+              assignment.taskboardRevision !== undefined &&
+              card?.revision !== assignment.taskboardRevision
+            )
+              return yield* new ProjectRoomError({
+                code: "conflict",
+                message: "Stale taskboard revision. Refresh before dispatch.",
+              });
+            if (card?.status !== "doing" || input.visibility === "room" || target.role === "lead") {
+              return yield* new ProjectRoomError({
+                code: "policy_blocked",
+                message:
+                  "A task brief requires a private delivery from the lead to a worker and a doing card claimed by this lead.",
+              });
+            }
+            return card;
+          });
         let text = input.text;
-        if (input.assignment) {
-          const { taskboardTaskId, acceptance } = input.assignment;
-          const card = yield* claimedCard(caller, taskboardTaskId);
-          if (card?.status !== "doing" || input.visibility === "room" || target.role === "lead") {
-            return yield* new ProjectRoomError({
-              code: "policy_blocked",
-              message:
-                "A task brief requires a private delivery from the lead to a worker and a doing card claimed by this lead.",
-            });
-          }
+        if (assignment && verifyAssignment) {
+          const card = yield* verifyAssignment;
+          const { acceptance } = assignment;
           // Never forward board history, other workers' output or private notes.
           text = `[主持端 ${localEnvironmentId} 看板 #${card.id}]\n${input.text}\n验收要求：${acceptance}`;
         }
@@ -3942,6 +4021,7 @@ export const layer: Layer.Layer<
 
         yield* maybeAutoRotateSeatIfNeeded(room, target).pipe(Effect.orElseSucceed(() => false));
         const delivered = yield* deliverToSeat({
+          verifyAssignment,
           directorThreadId: caller.role === "lead" ? caller.threadId : undefined,
           seat: target,
           text,
@@ -4415,13 +4495,7 @@ export const layer: Layer.Layer<
       const dispatchMode = attachments.length
         ? "queue"
         : (input.dispatchMode ?? (seat.letCook ? "queue" : "auto"));
-      const transfer = {
-        claim,
-        epoch,
-        digest,
-        key: clientRequestId ? receiptKey : undefined,
-        pairingId: pending?.pairingId,
-      };
+      const transfer = { claim, epoch };
       const delivered =
         (pending?.pairingId === undefined ? pending : undefined) ??
         (yield* deliverToSeat({
@@ -4429,6 +4503,7 @@ export const layer: Layer.Layer<
           text: input.text,
           mode: dispatchMode,
           attachments,
+          receipt: clientRequestId ? { key: receiptKey, digest } : undefined,
           ...(attachments.length ? { transfer } : {}),
           createdBy: "user",
           creationSource: "web",
@@ -5318,32 +5393,41 @@ export const layer: Layer.Layer<
             (seat) => seat.seatId === room.leadSeatId,
           );
           if (lead && (yield* claimedCard(lead, id))) {
-            const inserted = yield* store.appendEntryIfAbsent({
-              id: ((event.payload.result == null ? "director-question:" : "director-result:") +
-                room.id +
-                ":" +
-                event.threadId +
-                ":" +
-                event.payload.id) as ProjectRoomEntry["id"],
-              roomId: room.id,
-              kind: "system",
-              fromHandle: "system",
-              toHandles: [lead.handle],
-              wokenHandles: [],
-              visibility: "private",
-              injectToDelta: true,
-              sourceThreadId: event.threadId,
-              text:
-                "#" +
-                id +
-                (event.payload.result == null
-                  ? " 远端任务等待答复，请查看执行会话。"
-                  : " 远端任务已返回（" + event.payload.status + "），请在看板核验。") +
-                " task_status " +
-                event.payload.id,
-              now: yield* nowIso,
-            });
-            if (inserted) yield* publishUpdate(room.id);
+            const requests =
+              event.payload.result == null ? event.payload.remoteChild.pendingRequests : undefined;
+            for (const request of requests?.length ? requests : [undefined]) {
+              const inserted = yield* store.appendEntryIfAbsent({
+                id: ((event.payload.result == null ? "director-question:" : "director-result:") +
+                  room.id +
+                  ":" +
+                  event.threadId +
+                  ":" +
+                  event.payload.id +
+                  (request
+                    ? ":" + request.kind + ":" + request.requestId
+                    : "")) as ProjectRoomEntry["id"],
+                roomId: room.id,
+                kind: "system",
+                fromHandle: "system",
+                toHandles: [lead.handle],
+                wokenHandles: [],
+                visibility: "private",
+                injectToDelta: true,
+                sourceThreadId: event.threadId,
+                text:
+                  "#" +
+                  id +
+                  (event.payload.result == null
+                    ? request?.kind === "approval"
+                      ? " 远端任务待审批，请由有权限的审批人在执行端处理。"
+                      : " 远端任务等待答复，请查看执行会话。"
+                    : " 远端任务已返回（" + event.payload.status + "），请在看板核验。") +
+                  " task_status " +
+                  event.payload.id,
+                now: yield* nowIso,
+              });
+              if (inserted) yield* publishUpdate(room.id);
+            }
           }
         }
       }

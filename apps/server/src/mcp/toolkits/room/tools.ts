@@ -243,6 +243,7 @@ const RoomSendSeatTool = Tool.make("t3_room_send_seat", {
     assignment: Schema.optional(
       Schema.Struct({
         taskboardTaskId: TaskboardId,
+        taskboardRevision: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
         acceptance: TrimmedNonEmptyString.check(Schema.isMaxLength(400)),
       }),
     ),

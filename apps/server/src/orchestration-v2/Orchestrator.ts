@@ -1,3 +1,4 @@
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import { graphemeSegmenter } from "@t3tools/shared/graphemes";
 
 import {
@@ -621,6 +622,10 @@ export interface OrchestratorV2Shape {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
   }) => Effect.Effect<OrchestrationV2TurnItem | null, OrchestratorV2Error>;
+  readonly sentMessageId?: (
+    commandId: CommandId,
+    threadId: ThreadId,
+  ) => Effect.Effect<string | undefined>;
   readonly getThreadRecords: <K extends ProjectionRecordField>(
     threadId: ThreadId,
     fields: ReadonlyArray<K>,
@@ -12040,6 +12045,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: null,
         childThreadId,
         nativeTaskRef: null,
+        taskboardRevision: command.taskboardRevision,
         taskboardTaskId: command.taskboardTaskId,
         taskboardEnvironmentId: command.taskboardEnvironmentId,
         recoveryCount: command.recoveryCount,
@@ -12748,6 +12754,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         childThreadId: null,
         remoteChild: command.remoteChild,
         nativeTaskRef: null,
+        taskboardRevision: command.taskboardRevision,
         taskboardTaskId: command.taskboardTaskId,
         taskboardEnvironmentId: command.taskboardEnvironmentId,
         recoveryCount: command.recoveryCount,
@@ -19887,7 +19894,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !task?.remoteChild ||
           task.taskboardTaskId === undefined ||
           task.result !== null ||
-          ((task.remoteChild.waitingForInput ?? false) === command.waitingForInput &&
+          (canonicalJsonDigest(task.remoteChild.pendingRequests ?? []) ===
+            canonicalJsonDigest(command.pendingRequests ?? []) &&
+            (task.remoteChild.waitingForInput ?? false) === command.waitingForInput &&
             (task.progress ?? "") === command.progress)
         )
           break;
@@ -19904,7 +19913,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...task,
-            remoteChild: { ...task.remoteChild, waitingForInput: command.waitingForInput },
+            remoteChild: {
+              ...task.remoteChild,
+              waitingForInput: command.waitingForInput,
+              pendingRequests: command.pendingRequests,
+            },
             progress: command.progress,
             updatedAt: now,
           },
@@ -21618,6 +21631,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         );
     }),
+    sentMessageId: Effect.fn("OrchestratorV2.sentMessageId")((commandId, threadId) =>
+      eventSink.readByCommandId({ commandId }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "message.updated" &&
+            event.threadId === threadId &&
+            event.payload.role === "user",
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrUndefined),
+        Effect.map((row) =>
+          row?.event.type === "message.updated" ? row.event.payload.id : undefined,
+        ),
+        Effect.orElseSucceed(() => undefined),
+      ),
+    ),
     getThreadRecords: Effect.fn("OrchestratorV2.getThreadRecords")(
       function (threadId, fields, filter) {
         return projectionStore
