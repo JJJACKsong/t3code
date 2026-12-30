@@ -7,6 +7,7 @@ import type {
   ContextMenuItem as TreeContextMenuItem,
   ContextMenuOpenContext as TreeContextMenuOpenContext,
 } from "@pierre/trees";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { ProjectEntry } from "@t3tools/contracts/project";
@@ -17,7 +18,7 @@ import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
+import { ChevronsDownUpIcon, ChevronsUpDownIcon, FilePlus2Icon } from "lucide-react";
 import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { dismissChatOverlaysIn } from "~/components/chat/dismissChatOverlaysIn";
@@ -38,6 +39,7 @@ import {
   titleClippedPierreTreeRow,
 } from "~/pierre-tree-theme";
 
+import { FileCrudDialogs, type FileCrudDialogState } from "./FileCrudDialogs";
 import { joinHostPath } from "./filePath";
 import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
@@ -55,6 +57,7 @@ import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileCopy } from "./useFileCopy";
 import { useFileDownload } from "./useFileDownload";
 import { useProjectPathSearch } from "~/state/queries";
+import { useEnvironmentScope } from "~/state/session";
 import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -202,8 +205,10 @@ export default function FileBrowserPanel({
   const composerRef = useComposerHandleContext();
   const view = useOwnerWindow();
   const fileContextMenu = useFileContextMenu(environmentId);
+  const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
   const downloadFile = useFileDownload(environmentId);
   const copyFile = useFileCopy(environmentId);
+  const [crudDialog, setCrudDialog] = useState<FileCrudDialogState>(null);
   const {
     entries: directoryEntries,
     load,
@@ -267,6 +272,8 @@ export default function FileBrowserPanel({
       };
       const fileMenuItems = fileContextMenu.buildItems(fileTarget);
       const isFile = entryKindsRef.current.get(relativePath) === "file";
+      const isDirectory = item.kind === "directory";
+      const canMutateFiles = !hostFolder && canWriteFiles;
       const canOpenPreview =
         onOpenFilePreview !== undefined && isFile && isMarkdownPreviewFile(relativePath);
       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
@@ -276,6 +283,11 @@ export default function FileBrowserPanel({
           [
             ...(isFile ? [{ id: "open-in-new-tab", label: gt`Open in new tab` }] : []),
             ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
+            ...(canMutateFiles && isDirectory
+              ? [{ id: "new-file-here", label: gt`New file here` }]
+              : []),
+            ...(canMutateFiles && isFile ? [{ id: "rename-file", label: gt`Rename` }] : []),
+            ...(canMutateFiles && isFile ? [{ id: "delete-file", label: gt`Delete` }] : []),
             ...fileMenuItems,
             ...(downloadFile && item.kind !== "directory"
               ? [{ id: "download", label: gt({ context: "verb, saves a file" })`Download` }]
@@ -304,6 +316,18 @@ export default function FileBrowserPanel({
         }
         if (clicked === "open-preview") {
           onOpenFilePreview?.(panelPath(relativePath));
+          return;
+        }
+        if (clicked === "new-file-here") {
+          setCrudDialog({ kind: "create", initialPath: `${relativePath}/` });
+          return;
+        }
+        if (clicked === "rename-file") {
+          setCrudDialog({ kind: "rename", relativePath });
+          return;
+        }
+        if (clicked === "delete-file") {
+          setCrudDialog({ kind: "delete", relativePath });
           return;
         }
         if (clicked === "download") {
@@ -701,6 +725,22 @@ export default function FileBrowserPanel({
         data-surface-subheader
       >
         <RefreshFilesButton isPending={isPending} onRefresh={handleRefresh} />
+        {!hostFolder && canWriteFiles ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt`New file`}
+                onClick={() => setCrudDialog({ kind: "create", initialPath: "" })}
+              />
+            }
+            label={gt`New file`}
+          >
+            <FilePlus2Icon className="size-3.5" />
+          </SharedTooltipTrigger>
+        ) : null}
         <FileSearchField
           ref={searchInputRef}
           name="project-files-search"
@@ -797,6 +837,24 @@ export default function FileBrowserPanel({
           onPointerOver={titleClippedPierreTreeRow}
         />
       )}
+      <FileCrudDialogs
+        environmentId={environmentId}
+        cwd={cwd}
+        dialog={crudDialog}
+        onClose={() => setCrudDialog(null)}
+        onCreated={(newPath) => {
+          refreshDirectories();
+          onOpenFile(panelPath(newPath), "kept");
+        }}
+        onRenamed={(oldPath, newPath) => {
+          refreshDirectories();
+          if (selectedPath === oldPath) onOpenFile(panelPath(newPath), "kept");
+        }}
+        onDeleted={(deletedPath) => {
+          refreshDirectories();
+          if (selectedPath === deletedPath) onRefreshSelectedFile?.();
+        }}
+      />
     </div>
   );
 }

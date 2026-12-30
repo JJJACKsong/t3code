@@ -320,6 +320,30 @@ export function dropFileDraft(target: FileSaveTarget): void {
   clearProjectFileQueryData(target.environmentId, target.cwd, target.relativePath);
 }
 
+/**
+ * Applies a paragraph-level merge against the latest disk contents and writes it back
+ * guarded by the disk revision, resuming auto-save once accepted.
+ */
+export function applyMergedFile(
+  target: FileSaveTarget,
+  mergedContents: string,
+  diskContents: string,
+  onPendingChange: FilePendingListener,
+): void {
+  updateUnsavedProjectFile(target.environmentId, target.cwd, target.relativePath, {
+    replaces: [fileContentRevision(diskContents)],
+    baseContents: diskContents,
+    changedOnDisk: false,
+    data: {
+      relativePath: target.relativePath,
+      contents: mergedContents,
+      byteLength: new TextEncoder().encode(mergedContents).byteLength,
+      truncated: false,
+    },
+  });
+  fileSaveSessions.save(target, onPendingChange);
+}
+
 // A reload drops a draft that waits for the person's choice. Not on desktop, where a prevented
 // unload keeps the window open without a word.
 if (typeof window !== "undefined" && window.desktopBridge === undefined) {

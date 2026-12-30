@@ -1,7 +1,10 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- This isolated Electron preload does not run inside an Effect runtime.
 import { pageAnnotationReceiver } from "./PageAnnotation.ts";
-import { isPreviewPageAnnotationResult } from "@t3tools/client-runtime/preview-annotation";
-import { ipcRenderer } from "electron";
+import {
+  isPreviewPageAnnotationResult,
+  PAGE_ANNOTATION_TYPE,
+} from "@t3tools/client-runtime/preview-annotation";
+import { contextBridge, ipcRenderer } from "electron";
 import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import type {
   DesktopPreviewAnnotationTheme,
@@ -2066,6 +2069,12 @@ ipcRenderer.on(ANNOTATION_THEME_CHANNEL, (_event, theme: DesktopPreviewAnnotatio
 });
 ipcRenderer.on(CANCEL_PICK_CHANNEL, () => activeSession?.teardown(false));
 
+if (window === window.top) {
+  contextBridge.exposeInMainWorld(
+    "__t3PreviewBridge",
+    Object.freeze({ protocol: PAGE_ANNOTATION_TYPE }),
+  );
+}
 const replyToPage = (origin: string, result: unknown) => {
   if (origin === window.location.origin && isPreviewPageAnnotationResult(result))
     window.postMessage(result, origin);

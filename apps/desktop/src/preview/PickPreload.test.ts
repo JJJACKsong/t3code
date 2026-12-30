@@ -12,9 +12,15 @@ import "./PickPreload.ts";
 
 const ipcListeners = vi.hoisted(() => new Map<string, Array<(...args: unknown[]) => void>>());
 const ipcSend = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+const exposedGlobals = vi.hoisted(() => new Map<string, unknown>());
 const pageElementContext = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
 
 vi.mock("electron", () => ({
+  contextBridge: {
+    exposeInMainWorld: (key: string, value: unknown) => {
+      exposedGlobals.set(key, value);
+    },
+  },
   ipcRenderer: {
     on: (channel: string, listener: (...args: unknown[]) => void) => {
       ipcListeners.set(channel, [...(ipcListeners.get(channel) ?? []), listener]);
@@ -362,4 +368,10 @@ it("forwards page messages and replies only to the originating document origin",
     listener({}, origin, result);
   }
   expect(post).toHaveBeenCalledExactlyOnceWith(result, origin);
+});
+
+it("exposes a frozen preview bridge marker for local page auto-detection", () => {
+  const marker = exposedGlobals.get("__t3PreviewBridge");
+  expect(marker).toEqual({ protocol: "t3:preview-annotation" });
+  expect(Object.isFrozen(marker)).toBe(true);
 });

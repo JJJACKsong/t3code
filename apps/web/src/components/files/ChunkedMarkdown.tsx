@@ -24,8 +24,11 @@ import {
 } from "~/markdown-links";
 import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
+import { RenderedMarkdownSelectionToolbar } from "./RenderedMarkdownSelectionToolbar";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { createPositionMemory, previewPositionKey } from "./previewPosition";
+import type { ReviewCommentContext } from "~/reviewCommentContext";
+import { cn } from "~/lib/utils";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
@@ -241,6 +244,7 @@ type ChunkItem =
       readonly kind: "chunk";
       readonly index: number;
       readonly start: number;
+      readonly startLine: number;
       readonly chunk: MarkdownChunk;
     }
   | {
@@ -451,6 +455,18 @@ export function ChunkedMarkdown(props: {
   readonly relativePath: string;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceMutationId: string | null;
+  readonly readingTypography?: boolean | undefined;
+  readonly sourceMarkdown?: string | undefined;
+  readonly onSubmitSelectionComment?: ((comment: ReviewCommentContext) => void) | undefined;
+  readonly scrollToSlugRequest?:
+    | { readonly slug: string; readonly requestId: number }
+    | null
+    | undefined;
+  readonly onScrollRatioChange?: ((ratio: number) => void) | undefined;
+  readonly externalScrollRatio?:
+    | { readonly ratio: number; readonly requestId: number }
+    | null
+    | undefined;
   readonly onTaskListChange?:
     | ((input: { readonly markerOffset: number; readonly checked: boolean }) => void)
     | undefined;
@@ -460,7 +476,7 @@ export function ChunkedMarkdown(props: {
   let start = 0;
   let lines = 0;
   for (const [index, chunk] of chunks.entries()) {
-    items.push({ kind: "chunk", index, start, chunk });
+    items.push({ kind: "chunk", index, start, startLine: lines + 1, chunk });
     lines += chunk.lines;
     start += chunk.text.length + 1;
   }
@@ -473,6 +489,9 @@ export function ChunkedMarkdown(props: {
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const selectedRows = useSelectedRowIndices(container);
   const listRef = useRef<LegendListRef | null>(null);
+  const lastAppliedScrollRatioIdRef = useRef<number | null>(null);
+  const lastAppliedSlugRequestIdRef = useRef<number | null>(null);
+  const suppressRatioEmitRef = useRef(false);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const configAtom = serverEnvironment.configValueAtom(props.threadRef.environmentId);
   const homeDirectory = useAtomValue(configAtom, (config) => config?.homeDirectory);
@@ -489,12 +508,6 @@ export function ChunkedMarkdown(props: {
   const saved = savedPositions.get(positionKey);
   // The list applies its initial index once, so wait for the saved chunk to stream in.
   const awaitingSaved = props.loading && saved !== undefined && saved.index >= items.length;
-  const spinner = (
-    <div className="flex justify-center py-4">
-      <Spinner size="md" tone="muted" />
-    </div>
-  );
-  if (awaitingSaved) return spinner;
 
   // Mirrors what renderItem shows for the piece; links resolve as FileMarkdownPreview's do.
   const linkBase: LinkBase = {
@@ -624,8 +637,88 @@ export function ChunkedMarkdown(props: {
       .then(() => findMounted()?.scrollIntoView({ block: "start" }));
   };
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the virtualized LegendList to a heading requested by the outline popover
+  useEffect(() => {
+    const request = props.scrollToSlugRequest;
+    if (!request || lastAppliedSlugRequestIdRef.current === request.requestId) return;
+    lastAppliedSlugRequestIdRef.current = request.requestId;
+    const ids = chunkedMarkdownFragmentIds(`#${request.slug}`, Boolean(props.footnotes));
+    const destination = findFragmentDestination(ids, props.footnotes, footnotesItemIndex, () =>
+      items.flatMap((item) =>
+        item.kind !== "chunk" || item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS
+          ? []
+          : [{ index: item.index, fragments: pieceFragments(item) }],
+      ),
+    );
+    const findHeading = (index?: number, id?: string) => {
+      const scope =
+        index !== undefined
+          ? containerRef.current?.querySelector<HTMLElement>(`[data-markdown-find-row="${index}"]`)
+          : containerRef.current;
+      if (!scope) return null;
+      return findScopedFragmentTarget(scope, id ?? ids.decodedId);
+    };
+    const mounted = destination ? findHeading(destination.index, destination.id) : findHeading();
+    if (mounted) {
+      mounted.scrollIntoView({ block: "start", behavior: "smooth" });
+      return;
+    }
+    if (!destination) return;
+    void listRef.current
+      ?.scrollToIndex({ index: destination.index, viewPosition: 0, animated: false })
+      .then(() =>
+        findHeading(destination.index, destination.id)?.scrollIntoView({
+          block: "start",
+          behavior: "smooth",
+        }),
+      );
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes preview scroll position proportionally with the split source editor
+  useEffect(() => {
+    const request = props.externalScrollRatio;
+    if (!request || lastAppliedScrollRatioIdRef.current === request.requestId) return;
+    lastAppliedScrollRatioIdRef.current = request.requestId;
+    const listState = listRef.current?.getState();
+    const scroller = containerRef.current?.querySelector<HTMLElement>("[data-file-content-focus]");
+    if (!scroller || !listState) return;
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    suppressRatioEmitRef.current = true;
+    scroller.scrollTop = Math.max(0, Math.min(1, request.ratio)) * maxScroll;
+    requestAnimationFrame(() => {
+      suppressRatioEmitRef.current = false;
+    });
+  }, [props.externalScrollRatio]);
+
+  const resolveContextHint = (node: Node): number | undefined => {
+    const element = node instanceof Element ? node : node.parentElement;
+    const row = element?.closest<HTMLElement>("[data-markdown-find-row]");
+    if (!row) return undefined;
+    const index = Number(row.dataset.markdownFindRow);
+    const item = items[index];
+    return item?.kind === "chunk" ? item.startLine : undefined;
+  };
+
+  if (awaitingSaved) {
+    return (
+      <div className="flex justify-center py-4">
+        <Spinner size="md" tone="muted" />
+      </div>
+    );
+  }
+  const spinner = (
+    <div className="flex justify-center py-4">
+      <Spinner size="md" tone="muted" />
+    </div>
+  );
+
+  const previewClassName = cn(
+    "mx-auto px-6",
+    props.readingTypography ? "markdown-reading-surface max-w-[42em]" : "max-w-4xl",
+  );
+
   // Rows re-render only when this changes; a new workspace revision re-mints their images.
-  const extraData = `${props.workspaceMutationId ?? ""}\0${
+  const extraData = `${props.workspaceMutationId ?? ""}\0${props.readingTypography ? "reading" : "default"}\0${
     props.footnotes
       ? `${props.definitions}\0${props.footnotes.stubs}\0${props.footnotes.definitions}\0${props.footnotes.chunkRefs.map((refs) => refs.join(",")).join("|")}`
       : props.definitions
@@ -666,6 +759,17 @@ export function ChunkedMarkdown(props: {
             index: list.start,
             viewOffset: list.positionAtIndex(list.start) - list.scroll,
           });
+          if (props.onScrollRatioChange && !suppressRatioEmitRef.current) {
+            const scroller = containerRef.current?.querySelector<HTMLElement>(
+              "[data-file-content-focus]",
+            );
+            if (scroller) {
+              const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+              if (maxScroll > 0) {
+                props.onScrollRatioChange(Math.max(0, Math.min(1, scroller.scrollTop / maxScroll)));
+              }
+            }
+          }
         }}
         extraData={extraData}
         {...(selectedRows && { alwaysRender: { indices: selectedRows } })}
@@ -692,7 +796,7 @@ export function ChunkedMarkdown(props: {
                   relativePath={props.relativePath}
                   threadRef={props.threadRef}
                   workspaceMutationId={props.workspaceMutationId}
-                  className="mx-auto max-w-4xl px-6"
+                  className={previewClassName}
                   extensions={CHUNK_FOOTNOTES_ONLY}
                   onTaskListChange={
                     onTaskListChange &&
@@ -731,7 +835,7 @@ export function ChunkedMarkdown(props: {
                 relativePath={props.relativePath}
                 threadRef={props.threadRef}
                 workspaceMutationId={props.workspaceMutationId}
-                className="mx-auto max-w-4xl px-6"
+                className={previewClassName}
                 extensions={chunkExtensions(prepared.footnotesMode)}
                 onTaskListChange={
                   onTaskListChange &&
@@ -761,6 +865,15 @@ export function ChunkedMarkdown(props: {
       }
     >
       {list}
+      {props.sourceMarkdown !== undefined && props.onSubmitSelectionComment ? (
+        <RenderedMarkdownSelectionToolbar
+          container={container}
+          filePath={props.relativePath}
+          sourceMarkdown={props.sourceMarkdown}
+          resolveContextHint={resolveContextHint}
+          onSubmitComment={props.onSubmitSelectionComment}
+        />
+      ) : null}
     </RenderedMarkdownFind>
   );
 }

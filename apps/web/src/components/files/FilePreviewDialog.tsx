@@ -30,6 +30,9 @@ import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { FileLinkOpenerContext } from "./fileLinkOpener";
 import {
   isMarkdownPreviewFile,
+  MARKDOWN_VIEW_MODE_IN_DIALOG_STORAGE_KEY,
+  MARKDOWN_VIEW_MODE_STORAGE_KEY,
+  MarkdownViewModeSchema,
   RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY,
   RENDER_MARKDOWN_STORAGE_KEY,
 } from "./filePreviewMode";
@@ -170,11 +173,22 @@ export function FilePreviewDialogHost(props: {
   const openInPanel = (relativePath: string, line: number | undefined) => {
     // The panel remembers its own Markdown view; keep the one being read.
     if (line === undefined && isMarkdownPreviewFile(relativePath)) {
-      writeLocalStorageValue(
-        RENDER_MARKDOWN_STORAGE_KEY,
-        readLocalStorageValue(RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY, true, Schema.Boolean),
-        false,
+      const dialogRendered = readLocalStorageValue(
+        RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY,
+        true,
         Schema.Boolean,
+      );
+      writeLocalStorageValue(RENDER_MARKDOWN_STORAGE_KEY, dialogRendered, false, Schema.Boolean);
+      const dialogMode = readLocalStorageValue(
+        MARKDOWN_VIEW_MODE_IN_DIALOG_STORAGE_KEY,
+        dialogRendered ? "reading" : "source",
+        MarkdownViewModeSchema,
+      );
+      writeLocalStorageValue(
+        MARKDOWN_VIEW_MODE_STORAGE_KEY,
+        dialogMode,
+        "source",
+        MarkdownViewModeSchema,
       );
     }
     openPanelFile(relativePath, line);

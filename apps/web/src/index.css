@@ -2383,6 +2383,33 @@ code {
   color: inherit;
 }
 
+.markdown-reading-surface {
+  max-width: 42em;
+  line-height: 1.8;
+}
+
+.markdown-reading-surface p,
+.markdown-reading-surface ul,
+.markdown-reading-surface ol,
+.markdown-reading-surface blockquote {
+  margin: 0.9em 0;
+}
+
+.markdown-reading-surface h1,
+.markdown-reading-surface h2,
+.markdown-reading-surface h3,
+.markdown-reading-surface h4 {
+  margin: 1.65em 0 0.65em;
+  line-height: 1.35;
+}
+
+.markdown-reading-surface blockquote {
+  border-inline-start-width: 3px;
+  border-inline-start-color: var(--border);
+  padding-inline-start: 1em;
+  color: var(--muted-foreground);
+}
+
 .composer-tiptap blockquote {
   margin: 0.65rem 0;
 }

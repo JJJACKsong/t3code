@@ -47,6 +47,8 @@ export type OptimisticProjectFile = {
        * save that got no answer may have left. Null is the person's decision to replace anything.
        */
       readonly replaces: ReadonlyArray<string> | null;
+      /** The text the draft started from, used for paragraph-level disk conflict diffs. */
+      readonly baseContents?: string | undefined;
       /** The file has another text on disk, so only a save that the person decided on goes out. */
       readonly changedOnDisk: boolean;
     }
