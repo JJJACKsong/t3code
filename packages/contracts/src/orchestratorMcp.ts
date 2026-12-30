@@ -195,6 +195,7 @@ export type OrchestratorMcpTerminalDelegatedTaskStatus =
   typeof OrchestratorMcpTerminalDelegatedTaskStatus.Type;
 
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
+  taskboardRevision: Schema.optional(NonNegativeInt),
   task: OrchestratorMcpPrompt,
   taskboardTaskId: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
     description: "Record the parent environment's board task ID without claiming or updating it.",
@@ -666,6 +667,7 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
 
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
+  taskboardRevision: Schema.optional(NonNegativeInt),
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,
@@ -722,6 +724,9 @@ export const OrchestratorMcpThreadWaitInput = Schema.Struct({
 export type OrchestratorMcpThreadWaitInput = typeof OrchestratorMcpThreadWaitInput.Type;
 
 export const OrchestratorMcpThreadWaitResult = Schema.Struct({
+  pendingApprovalRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
+  /** A short current step, if the waited run itself reported one. */
+  currentStep: Schema.optional(Schema.String),
   pendingQuestionRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),

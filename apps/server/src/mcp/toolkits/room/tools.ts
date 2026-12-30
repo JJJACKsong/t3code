@@ -8,12 +8,14 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
+import { TaskboardId } from "@t3tools/contracts/taskboard";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
   ProjectRoomArtifactRef,
   RoomAgentWakeMode,
   RoomContextPolicy,
+  RoomEnvironmentStatus,
   RoomFeedLeadMode,
   RoomHandle,
   RoomId,
@@ -100,6 +102,10 @@ const RoomManageTool = Tool.make("t3_room_manage", {
         name: Schema.String,
         responsibility: Schema.String,
         role: RoomSeatRole,
+        environmentId: EnvironmentId,
+        projectTitle: Schema.String,
+        environmentLabel: Schema.optional(Schema.String),
+        environmentStatus: Schema.optional(RoomEnvironmentStatus),
         targetProjectId: ProjectId,
         workspaceMode: RoomWorkspaceMode,
         threadId: Schema.String,
@@ -117,8 +123,10 @@ const RoomManageTool = Tool.make("t3_room_manage", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const RoomReadTool = Tool.make("t3_room_read", {
-  description: "Read room seats, statuses, cursors, whiteboard, and recent entries.",
+  description:
+    "Read seats and recent entries. Use brief for a dispatch directory without chat or whiteboard. Match environmentId and targetProjectId together; the lead also gets current task references.",
   parameters: Schema.Struct({
+    brief: Schema.optional(Schema.Boolean),
     afterSeq: Schema.optional(NonNegativeInt),
     limit: Schema.optional(PositiveInt),
   }),
@@ -126,6 +134,7 @@ const RoomReadTool = Tool.make("t3_room_read", {
     roomId: RoomId,
     title: Schema.String,
     yourHandle: Schema.String,
+    directorWork: Schema.optional(Schema.String),
     directoryVersion: PositiveInt,
     ownerLastReadSeq: NonNegativeInt,
     wakePolicy: RoomWakePolicy,
@@ -142,10 +151,15 @@ const RoomReadTool = Tool.make("t3_room_read", {
         handle: Schema.String,
         name: Schema.String,
         role: RoomSeatRole,
+        environmentId: EnvironmentId,
+        projectTitle: Schema.String,
+        environmentLabel: Schema.optional(Schema.String),
+        environmentStatus: Schema.optional(RoomEnvironmentStatus),
         responsibility: Schema.String,
         targetProjectId: ProjectId,
         workspaceMode: RoomWorkspaceMode,
         state: Schema.String,
+        pendingRequestCount: NonNegativeInt,
         threadId: Schema.String,
         letCook: Schema.Boolean,
         unreadCount: NonNegativeInt,
@@ -222,9 +236,17 @@ const RoomFeedLeadTool = Tool.make("t3_room_feed_lead", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideRoom);
 
 const RoomSendSeatTool = Tool.make("t3_room_send_seat", {
-  description: "Send a targeted message to one unlocked room seat without waking the lead.",
+  description:
+    "Send to one unlocked seat. Lead: use assignment for a private brief on a claimed doing card. Put only the goal, scope and references in text. Use delegate_task for tracked remote execution.",
   parameters: Schema.Struct({
     targetHandle: RoomHandle,
+    assignment: Schema.optional(
+      Schema.Struct({
+        taskboardTaskId: TaskboardId,
+        taskboardRevision: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+        acceptance: TrimmedNonEmptyString.check(Schema.isMaxLength(400)),
+      }),
+    ),
     text: TrimmedNonEmptyString,
     visibility: Schema.optional(RoomVisibility),
     deliveryMode: Schema.optional(Schema.Literals(["queue", "auto"])),
@@ -232,6 +254,7 @@ const RoomSendSeatTool = Tool.make("t3_room_send_seat", {
   success: Schema.Struct({
     seq: PositiveInt,
     targetHandle: Schema.String,
+    targetEnvironmentId: EnvironmentId,
     targetThreadId: Schema.String,
     woken: Schema.Boolean,
   }),

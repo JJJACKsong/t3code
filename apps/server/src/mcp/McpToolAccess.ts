@@ -23,6 +23,7 @@ import {
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RoomStore from "../room/RoomStore.ts";
 import * as ToolFailures from "./ToolFailures.ts";
@@ -479,6 +480,31 @@ const isTaskboardWriteTool = (name: string): boolean =>
  * Shared fail-closed guardrail blocking non-lead active project room seats from modifying
  * the TaskBoard on both local and peer-forwarded paths.
  */
+export const assertDirectorCurrent = Effect.fn("McpToolAccess.assertDirectorCurrent")(function* (
+  scope: McpInvocationContext.McpInvocationScope,
+) {
+  if (!scope.thread) return;
+  const rooms = yield* Effect.serviceOption(RoomStore.RoomStore);
+  if (Option.isNone(rooms)) return;
+  const retired = yield* rooms.value
+    .retiredDirector(scope.environmentId, scope.thread.threadId)
+    .pipe(
+      Effect.tapError((cause) => Effect.logWarning("Director ownership lookup failed", { cause })),
+      Effect.mapError(
+        () =>
+          new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Cannot verify Director ownership.",
+          }),
+      ),
+    );
+  if (retired)
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "This Director has handed off control. Continue in the current lead thread.",
+    });
+});
+
 export const assertRoomAllowsTaskboardWrite = Effect.fn(
   "McpToolAccess.assertRoomAllowsTaskboardWrite",
 )(function* (scope: McpInvocationContext.McpInvocationScope, threadId?: ThreadId) {
@@ -545,6 +571,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
 ) {
   // Optional so toolkits that never leave this environment build without it.
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
+  const delegation = yield* Effect.serviceOption(RemoteDelegation.RemoteDelegation);
   const handlers: Record<string, unknown> = { ...checked };
   for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
     const tool = toolkit.tools[name];
@@ -589,6 +616,17 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
+        if (name === "t3_thread_send" && scope.thread) {
+          const send =
+            params as import("@t3tools/contracts/orchestratorMcp").OrchestratorMcpThreadSendInput;
+          if (Option.isSome(delegation) && delegation.value.guardSend)
+            yield* delegation.value.guardSend(
+              scope.thread.threadId,
+              target,
+              send.threadId,
+              send.taskboardRevision,
+            );
+        }
         const result = yield* forwarding.value.call(scope, tool, target, {
           ...params,
           environmentId,
@@ -599,9 +637,19 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
   // The MCP result of a declared failure is its message, so its code is noted here for analytics.
   for (const [name, handle] of Object.entries(handlers)) {
     handlers[name] = (params: unknown) =>
-      (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
-        params,
-      ).pipe(
+      Effect.gen(function* () {
+        if (
+          isTaskboardWriteTool(name) ||
+          name.startsWith("t3_room_") ||
+          name === "delegate_task" ||
+          name === "task_cancel"
+        ) {
+          yield* assertDirectorCurrent(yield* McpInvocationContext.McpInvocationContext);
+        }
+        return yield* (
+          handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>
+        )(params);
+      }).pipe(
         Effect.tapError(
           Effect.fnUntraced(function* (error) {
             const failure = yield* ToolFailures.ToolCallFailure;

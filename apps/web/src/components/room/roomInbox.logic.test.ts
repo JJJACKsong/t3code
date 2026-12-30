@@ -11,8 +11,10 @@ import {
 
 import {
   countOwnerUnreadSummaries,
+  extractUnconfirmedHandles,
   resolveRoomDirectSendTarget,
   selectFailedSeats,
+  selectRoomWork,
   selectTurnSummaryCards,
   sortRoomSeatsByPriority,
 } from "./roomInbox.logic";
@@ -184,4 +186,43 @@ describe("roomInbox.logic", () => {
     expect(target?.workspaceMode).toBe("local");
     expect(target?.letCook).toBe(true);
   });
+});
+
+it("keeps peer task ownership unambiguous and scopes a worker to its own activity", () => {
+  const lead = makeSeat({
+    seatId: RoomSeatId.make("lead"),
+    handle: RoomHandle.make("lead"),
+    role: "lead",
+    state: "working",
+  });
+  const remote = makeSeat({
+    seatId: RoomSeatId.make("worker"),
+    handle: RoomHandle.make("worker"),
+    environmentId: EnvironmentId.make("linux"),
+    state: "working",
+  });
+  const tasks = [
+    { id: 96, status: "doing", currentThreadId: remote.threadId },
+  ] as unknown as Parameters<typeof selectRoomWork>[1];
+  const seats = [lead, remote];
+  expect(selectRoomWork(seats, tasks, lead).map((w) => w.seat.handle)).toEqual(["worker", "lead"]);
+  expect(selectRoomWork(seats, tasks, remote)).toEqual([{ seat: remote, live: true, tasks }]);
+  for (const environmentStatus of ["offline", "connecting"] as const) {
+    const disconnected = { ...remote, environmentStatus };
+    expect(selectRoomWork([disconnected], tasks, remote)).toEqual([
+      { seat: disconnected, live: false, tasks },
+    ]);
+  }
+  const collision = { ...lead, threadId: remote.threadId };
+  expect(selectRoomWork([collision, remote], tasks, collision).every((w) => !w.tasks.length)).toBe(
+    true,
+  );
+  expect(selectRoomWork([{ ...remote, state: "idle" }], [], remote)).toEqual([]);
+});
+
+it("deduplicates unconfirmed delivery handles from ProjectRoomPostMessageResult", () => {
+  expect(extractUnconfirmedHandles(undefined)).toEqual([]);
+  expect(
+    extractUnconfirmedHandles({ unconfirmedHandles: ["remote-b", " ", "remote-b", "remote-c"] }),
+  ).toEqual(["remote-b", "remote-c"]);
 });

@@ -50,6 +50,8 @@ export const prepareRoomDeltaForProviderTurn = Effect.fn(
           roomId: room.id,
           seat,
           limit: ROOM_DELTA_MAX_ITEMS,
+          directedOnly: seat.role !== "lead",
+          throughSeq: latestSeq,
         })
       : { entries: [], totalVisibleCount: 0 };
 

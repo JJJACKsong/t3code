@@ -434,6 +434,13 @@ export const ProjectRoomAddSeatInput = Schema.Struct({
 export type ProjectRoomAddSeatInput = typeof ProjectRoomAddSeatInput.Type;
 
 export const ProjectRoomUpdateSeatInput = Schema.Struct({
+  takeover: Schema.optional(
+    Schema.Struct({
+      expectedThreadId: ThreadId,
+      expectedDirectoryVersion: PositiveInt,
+      threadId: ThreadId,
+    }),
+  ),
   roomId: RoomId,
   seatId: RoomSeatId,
   handle: Schema.optional(RoomHandle),
@@ -500,6 +507,7 @@ export const ProjectRoomPostMessageResult = Schema.Struct({
   entry: ProjectRoomEntry,
   wokenHandles: Schema.Array(Schema.String),
   skippedHandles: Schema.Array(Schema.String),
+  unconfirmedHandles: Schema.optional(Schema.Array(Schema.String)),
   snapshot: ProjectRoomSnapshot,
 });
 export type ProjectRoomPostMessageResult = typeof ProjectRoomPostMessageResult.Type;

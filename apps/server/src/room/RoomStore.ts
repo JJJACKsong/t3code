@@ -1,3 +1,4 @@
+import { makeRoomOwnerReceipts } from "./RoomOwnerReceipts.ts";
 import * as NodeSqlite from "node:sqlite";
 
 import {
@@ -110,6 +111,16 @@ CREATE TABLE IF NOT EXISTS project_room_seats (
   UNIQUE(room_id, handle),
   UNIQUE(room_id, environment_id, thread_id)
 );
+
+CREATE TABLE IF NOT EXISTS project_room_director_history (
+  environment_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  room_id TEXT NOT NULL REFERENCES project_rooms(id) ON DELETE CASCADE,
+  epoch INTEGER NOT NULL,
+  task_ids_json TEXT NOT NULL,
+  PRIMARY KEY(environment_id, thread_id, room_id)
+);
+CREATE INDEX IF NOT EXISTS director_history_room ON project_room_director_history(room_id, epoch);
 
 CREATE TABLE IF NOT EXISTS project_room_remote_bindings (
   environment_id TEXT NOT NULL,
@@ -667,6 +678,7 @@ export interface AppendRoomEntryInput {
 }
 
 export interface RoomStoreShape {
+  readonly ownerReceipts: ReturnType<typeof makeRoomOwnerReceipts>;
   readonly createRoomWithLead: (
     input: CreateRoomRecordInput,
   ) => Effect.Effect<
@@ -751,6 +763,27 @@ export interface RoomStoreShape {
     { readonly seat: ProjectRoomSeat; readonly directoryVersion: number },
     ProjectRoomError
   >;
+  readonly directorSources: (
+    environmentId: EnvironmentId,
+    current: ThreadId,
+    taskId?: number,
+  ) => Effect.Effect<readonly ThreadId[], ProjectRoomError>;
+  readonly retiredDirector: (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    taskId?: number,
+  ) => Effect.Effect<ProjectRoom | null, ProjectRoomError>;
+  readonly transferDirector: (input: {
+    roomId: RoomId;
+    seatId: RoomSeatId;
+    environmentId: EnvironmentId;
+    expectedThreadId: ThreadId;
+    expectedDirectoryVersion: number;
+    threadId: ThreadId;
+    title: string;
+    joinedEventSequence: number;
+    now: IsoDateTime;
+  }) => Effect.Effect<void, ProjectRoomError>;
   readonly updateSeat: (input: {
     readonly roomId: RoomId;
     readonly seatId: RoomSeatId;
@@ -865,6 +898,8 @@ export interface RoomStoreShape {
   }) => Effect.Effect<ReadonlyArray<ProjectRoomEntry>, ProjectRoomError>;
   /** Returns the latest visible unread entries (chronological) plus the exact total visible unread count. */
   readonly getUnreadWindowForSeat: (input: {
+    readonly directedOnly?: boolean;
+    readonly throughSeq?: number;
     readonly roomId: RoomId;
     readonly seat: Pick<ProjectRoomSeat, "seatId" | "handle" | "lastSeenSeq">;
     readonly limit: number;
@@ -1143,7 +1178,7 @@ export class RoomStore extends Context.Service<RoomStore, RoomStoreShape>()("t3/
 
 export function makeRoomStoreFromDatabase(
   db: NodeSqlite.DatabaseSync,
-  options?: { readonly uuidV4?: Effect.Effect<string> },
+  options?: { readonly taskboardDbPath?: string; readonly uuidV4?: Effect.Effect<string> },
 ): RoomStoreShape {
   let fallbackCounter = 0;
   const resolveUuid = (provided?: string): Effect.Effect<string> =>
@@ -1407,6 +1442,24 @@ export function makeRoomStoreFromDatabase(
     return row ? mapSeat(row) : null;
   };
 
+  // The MCP guard reserves retired Directors until their room is archived. Enforce
+  // the same boundary on new seats and on restore so a new lead never starts locked out.
+  const threadReservations = `SELECT room_id,environment_id,thread_id FROM project_room_seats
+      UNION ALL SELECT room_id,environment_id,thread_id FROM project_room_director_history`;
+  const assertNotRetired = (env: EnvironmentId, thread: ThreadId) => {
+    if (
+      db
+        .prepare(`SELECT 1 FROM project_room_director_history h JOIN project_rooms r ON r.id=h.room_id
+      WHERE h.environment_id=? AND h.thread_id=? AND r.archived_at IS NULL LIMIT 1`)
+        .get(env, thread)
+    ) {
+      throw new ProjectRoomError({
+        code: "conflict",
+        message: "Thread is a former Director of an active room.",
+      });
+    }
+  };
+
   const bumpDirectoryVersion = (roomId: RoomId, now: IsoDateTime): number => {
     const row = db
       .prepare(
@@ -1420,6 +1473,7 @@ export function makeRoomStoreFromDatabase(
   };
 
   return {
+    ownerReceipts: makeRoomOwnerReceipts(db),
     createRoomWithLead: Effect.fn("RoomStore.createRoomWithLead")(function* (input) {
       const roomId = (input.id ?? `room_${yield* resolveUuid()}`) as RoomId;
       const leadSeatId = (input.leadSeat.seatId ?? `seat_${yield* resolveUuid()}`) as RoomSeatId;
@@ -1428,9 +1482,9 @@ export function makeRoomStoreFromDatabase(
         try {
           const activeExisting = db
             .prepare(
-              `SELECT r.title FROM project_room_seats s
+              `SELECT r.title FROM (${threadReservations}) s
                JOIN project_rooms r ON r.id = s.room_id
-               WHERE s.environment_id = ? AND s.thread_id = ? AND s.is_active_room = 1 AND r.archived_at IS NULL
+               WHERE s.environment_id = ? AND s.thread_id = ? AND r.archived_at IS NULL
                LIMIT 1`,
             )
             .get(input.leadSeat.environmentId, input.leadSeat.threadId) as
@@ -1630,6 +1684,7 @@ export function makeRoomStoreFromDatabase(
 
     upsertRemoteBinding: (input) =>
       runSync("upsertRemoteBinding", () => {
+        if (input.isActive !== false) assertNotRetired(input.environmentId, input.threadId);
         db.prepare(
           `INSERT INTO project_room_remote_bindings (
              environment_id, thread_id, owner_environment_id, room_id, seat_id,
@@ -1666,6 +1721,7 @@ export function makeRoomStoreFromDatabase(
 
     setRemoteBindingActive: (input) =>
       runSync("setRemoteBindingActive", () => {
+        if (input.isActive) assertNotRetired(input.environmentId, input.threadId);
         const result = db
           .prepare(
             "UPDATE project_room_remote_bindings SET is_active = ?, updated_at = ? WHERE environment_id = ? AND thread_id = ?",
@@ -1724,9 +1780,9 @@ export function makeRoomStoreFromDatabase(
           }
           const activeExisting = db
             .prepare(
-              `SELECT r.title FROM project_room_seats s
+              `SELECT r.title FROM (${threadReservations}) s
                JOIN project_rooms r ON r.id = s.room_id
-               WHERE s.environment_id = ? AND s.thread_id = ? AND s.is_active_room = 1 AND r.archived_at IS NULL
+               WHERE s.environment_id = ? AND s.thread_id = ? AND r.archived_at IS NULL
                LIMIT 1`,
             )
             .get(input.environmentId, input.threadId) as { readonly title: string } | undefined;
@@ -1769,6 +1825,135 @@ export function makeRoomStoreFromDatabase(
         return { seat: readSeat(input.roomId, seatId)!, directoryVersion };
       });
     }),
+
+    directorSources: (env, current, taskId) =>
+      runSync("directorSources", () => {
+        const rows = db
+          .prepare(`SELECT h.thread_id FROM project_room_director_history h
+        JOIN project_rooms r ON r.id=h.room_id WHERE h.environment_id=? AND r.lead_thread_id=? AND r.archived_at IS NULL
+        AND (? IS NULL OR EXISTS(SELECT 1 FROM json_each(h.task_ids_json) WHERE value=?)) ORDER BY h.epoch DESC`)
+          .all(env, current, taskId ?? null, taskId ?? null);
+        return rows.map((row) => row.thread_id as ThreadId);
+      }),
+    retiredDirector: (env, thread, taskId) =>
+      runSync("retiredDirector", () => {
+        const row = db
+          .prepare(`SELECT r.* FROM project_room_director_history h
+        JOIN project_rooms r ON r.id=h.room_id WHERE h.environment_id=? AND h.thread_id=? AND r.archived_at IS NULL
+        AND (? IS NULL OR EXISTS(SELECT 1 FROM json_each(h.task_ids_json) WHERE value=?)) LIMIT 1`)
+          .get(env, thread, taskId ?? null, taskId ?? null);
+        return row ? readRoom(row.id as RoomId) : null;
+      }),
+    transferDirector: (input) =>
+      runSync("transferDirector", () => {
+        const {
+          roomId,
+          seatId,
+          environmentId: env,
+          threadId: next,
+          expectedThreadId: previous,
+          now,
+        } = input;
+        const path = options?.taskboardDbPath;
+        // Keep both writes in one synchronous SQLite transaction. No worker or provider state moves.
+        if (path) db.prepare("ATTACH DATABASE ? AS board").run(path);
+        try {
+          db.exec("BEGIN IMMEDIATE");
+          try {
+            const room = readRoom(roomId);
+            const lead = readSeat(roomId, seatId);
+            if (
+              !room ||
+              room.archivedAt !== null ||
+              room.leadSeatId !== seatId ||
+              room.directoryVersion !== input.expectedDirectoryVersion ||
+              room.leadThreadId !== previous ||
+              !lead ||
+              lead.role !== "lead" ||
+              lead.threadId !== previous ||
+              lead.environmentId !== env ||
+              db
+                .prepare(`SELECT 1 FROM project_room_seats WHERE seat_id=? AND
+                (handoff_in_flight_gen IS NOT NULL OR pending_handoff_mode IS NOT NULL OR handoff_pending_seq IS NOT NULL)`)
+                .get(seatId)
+            ) {
+              throw new ProjectRoomError({
+                code: "conflict",
+                message: "Director changed or has a pending handoff. Refresh and retry.",
+              });
+            }
+            if (
+              db
+                .prepare(`SELECT 1 FROM project_room_seats WHERE environment_id=? AND thread_id=? AND is_active_room=1
+              UNION ALL SELECT 1 FROM project_room_remote_bindings WHERE environment_id=? AND thread_id=? AND is_active=1
+              UNION ALL SELECT 1 FROM project_room_director_history h JOIN project_rooms r ON r.id=h.room_id
+                WHERE h.environment_id=? AND h.thread_id=? AND r.archived_at IS NULL LIMIT 1`)
+                .get(env, next, env, next, env, next)
+            ) {
+              throw new ProjectRoomError({
+                code: "conflict",
+                message: "Choose a free thread that has not already served as Director.",
+              });
+            }
+            const version = bumpDirectoryVersion(roomId, now);
+            db.prepare("UPDATE project_rooms SET lead_thread_id=? WHERE id=?").run(next, roomId);
+            db.prepare(`UPDATE project_room_seats SET thread_id=?,context_generation=context_generation+1,
+            joined_event_sequence=?,directory_version_seen=0,context_boundary_at=NULL,context_boundary_provider_thread_id=NULL,
+            context_boundary_turn_ordinal=NULL,last_active_at=NULL,suppress_next_delta=0 WHERE seat_id=?`).run(
+              next,
+              input.joinedEventSequence,
+              seatId,
+            );
+            const ids: number[] = [];
+            if (path) {
+              const cards = db
+                .prepare(`SELECT t.id FROM board.tasks t JOIN board.task_events e
+              ON e.id=(SELECT id FROM board.task_events WHERE task_id=t.id AND kind IN ('claim','handoff') ORDER BY id DESC LIMIT 1)
+              WHERE t.status!='done' AND t.current_thread_id=? AND e.thread_id=? AND e.env_id=? ORDER BY t.updated_at DESC`)
+                .all(previous, previous, env);
+              const update = db.prepare(
+                "UPDATE board.tasks SET current_thread_id=?,current_thread_title=?,updated_at=? WHERE id=?",
+              );
+              const event =
+                db.prepare(`INSERT INTO board.task_events(task_id,kind,actor,thread_id,thread_title,env_id,message,created_at)
+              VALUES (?,'handoff','user',?,?,?,?,?)`);
+              for (const card of cards) {
+                const id = Number(card.id);
+                update.run(next, input.title, now, id);
+                event.run(id, next, input.title, env, "Director takeover from " + previous, now);
+                ids.push(id);
+              }
+              if (ids.length)
+                db.exec("UPDATE board.taskboard_revision SET revision=revision+1 WHERE id=1");
+            }
+            db.prepare(
+              "INSERT INTO project_room_director_history(environment_id,thread_id,room_id,epoch,task_ids_json) VALUES (?,?,?,?,?)",
+            ).run(env, previous, roomId, version, JSON.stringify(ids));
+            db.prepare(`INSERT INTO project_room_entries(id,room_id,kind,from_handle,to_handles_json,visibility,source_environment_id,source_thread_id,inject_to_delta,text,created_at)
+            VALUES (?,?,'system','system',?,'private',?,?,1,?,?)`).run(
+              "director:" + roomId + ":" + version,
+              roomId,
+              JSON.stringify([lead.handle]),
+              env,
+              previous,
+              "Director 已交接。先读 t3_room_read(brief=true) 和白板，核对在途任务，勿重复派发。接管 " +
+                ids.length +
+                " 张卡 " +
+                ids
+                  .slice(0, 5)
+                  .map((id) => "#" + id)
+                  .join(" "),
+              now,
+            );
+            db.exec("COMMIT");
+          } catch (error) {
+            db.exec("ROLLBACK");
+            throw error;
+          }
+        } finally {
+          if (path) db.exec("DETACH DATABASE board");
+        }
+      }),
 
     updateSeat: (input) =>
       runSync("updateSeat", () => {
@@ -1929,13 +2114,17 @@ export function makeRoomStoreFromDatabase(
           if (input.archivedAt === null && existing.archivedAt !== null) {
             const conflicts = db
               .prepare(
-                `SELECT s.environment_id, s.thread_id, r.title FROM project_room_seats mine
-                 JOIN project_room_seats s ON s.environment_id = mine.environment_id AND s.thread_id = mine.thread_id AND s.room_id != mine.room_id
+                `WITH reservations AS (${threadReservations})
+                 SELECT s.environment_id, s.thread_id, r.title FROM reservations mine
+                 JOIN reservations s ON s.environment_id = mine.environment_id AND s.thread_id = mine.thread_id AND s.room_id != mine.room_id
                  JOIN project_rooms r ON r.id = s.room_id
-                 WHERE mine.room_id = ? AND s.is_active_room = 1 AND r.archived_at IS NULL
+                 WHERE mine.room_id = ? AND r.archived_at IS NULL
+                 UNION ALL SELECT b.environment_id,b.thread_id,'linked room' FROM reservations mine
+                 JOIN project_room_remote_bindings b ON b.environment_id=mine.environment_id AND b.thread_id=mine.thread_id
+                 WHERE mine.room_id=? AND b.is_active=1
                  LIMIT 1`,
               )
-              .get(input.roomId) as
+              .get(input.roomId, input.roomId) as
               | {
                   readonly environment_id: string;
                   readonly thread_id: string;
@@ -2367,9 +2556,13 @@ export function makeRoomStoreFromDatabase(
       runSync("getUnreadWindowForSeat", () => {
         const rows = db
           .prepare(
-            "SELECT * FROM project_room_entries WHERE room_id = ? AND seq > ? ORDER BY seq DESC",
+            "SELECT * FROM project_room_entries WHERE room_id = ? AND seq > ? AND seq <= ? ORDER BY seq DESC",
           )
-          .all(input.roomId, input.seat.lastSeenSeq) as unknown as EntryRow[];
+          .iterate(
+            input.roomId,
+            input.seat.lastSeenSeq,
+            input.throughSeq ?? Number.MAX_SAFE_INTEGER,
+          ) as unknown as Iterable<EntryRow>;
         const handleLower = input.seat.handle.toLowerCase();
         const picked: EntryRow[] = [];
         let totalVisibleCount = 0;
@@ -2380,6 +2573,13 @@ export function makeRoomStoreFromDatabase(
               ? row.kind !== "system" && row.kind !== "owner_message"
               : row.inject_to_delta !== 0;
           if (!inject) continue;
+          // Filter before the five-entry window. A later burst of chatter must not
+          // displace an earlier assignment or consume the worker's prompt budget.
+          if (
+            input.directedOnly &&
+            !parseStringArray(row.to_handles_json).some((h) => h.toLowerCase() === handleLower)
+          )
+            continue;
           const visible =
             row.visibility === "room" ||
             row.from_handle.toLowerCase() === handleLower ||
@@ -3530,6 +3730,9 @@ export const layer: Layer.Layer<
           }
         }),
     );
-    return makeRoomStoreFromDatabase(db, { uuidV4: random.uuidV4().pipe(Effect.orDie) });
+    return makeRoomStoreFromDatabase(db, {
+      taskboardDbPath: config.taskboardDbPath,
+      uuidV4: random.uuidV4().pipe(Effect.orDie),
+    });
   }),
 );

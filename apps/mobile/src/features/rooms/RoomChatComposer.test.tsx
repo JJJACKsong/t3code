@@ -2,6 +2,8 @@
 import { RegistryContext } from "@effect/atom-react";
 import { roomChatKey } from "@t3tools/client-runtime/room-inbox";
 import { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { emptyTaskboardLinkSummary } from "@t3tools/contracts/taskboard";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   RoomHandle,
   RoomId,
@@ -240,6 +242,16 @@ vi.mock("../../state/server", async () => {
   const { Atom } = await import("effect/reactivity");
   const environment = { capabilities: { fileAttachments: { maxUploadBytes: 50_000_000 } } };
   return { environmentServerConfigsAtom: Atom.make(new Map([["env", { environment }]])) };
+});
+const taskboardSnapshots = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("../../state/taskboard", async () => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  return {
+    taskboardEnvironment: {
+      snapshot: (environmentId: string) =>
+        Atom.make(taskboardSnapshots.get(environmentId) ?? AsyncResult.initial()),
+    },
+  };
 });
 vi.mock("../../state/rooms", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -835,4 +847,89 @@ it("slides sub-pages directionally and disables slide when reduceMotion is enabl
   expect(sheetControl.lastEntering).toBeUndefined();
   await reduced.close();
   sheetControl.reduceMotion = false;
+});
+
+it("shows in-flight tasks and degrades gracefully when a board RPC is unsupported", async () => {
+  taskboardSnapshots.set(
+    host,
+    AsyncResult.success({
+      tasks: [
+        {
+          id: 42,
+          title: "Ship P8 UI",
+          description: "",
+          status: "doing",
+          repo: "t3code",
+          projectId: "",
+          canvasId: null,
+          parkReason: "",
+          nextStep: "",
+          currentThreadId: lead.threadId,
+          currentThreadTitle: "Lead",
+          closeSummary: "",
+          prUrl: "",
+          closeCommit: "",
+          closedThreadId: "",
+          sortOrder: 0,
+          createdAt: now,
+          updatedAt: now,
+          closedAt: null,
+          relayCount: 0,
+          commitCount: 0,
+          linkSummary: emptyTaskboardLinkSummary(),
+        },
+      ],
+      revision: 1,
+      counts: { todo: 0, doing: 1, parked: 0, done: 0, active: 1, all: 1 },
+      repos: ["t3code"],
+    }),
+  );
+  const remoteEnv = EnvironmentId.make("env-old");
+  taskboardSnapshots.set(
+    remoteEnv,
+    AsyncResult.fail(new Error("Unknown request tag: taskboard.list")),
+  );
+  const onOpenTask = vi.fn();
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <RoomMoreSheet
+          open
+          focused
+          handoff={null}
+          onHandoff={() => {}}
+          environmentId={host}
+          detail={{
+            ...detail,
+            seats: [
+              lead,
+              {
+                ...lead,
+                seatId: RoomSeatId.make("old"),
+                handle: RoomHandle.make("old"),
+                environmentId: remoteEnv,
+                threadId: ThreadId.make("t-old"),
+              },
+            ],
+            pendingRequests: [],
+          }}
+          archivedRoom={null}
+          blocked={false}
+          onClose={() => {}}
+          onOpenThread={() => {}}
+          onOpenTask={onOpenTask}
+          onShowWaiting={() => {}}
+        />
+      </RegistryContext.Provider>,
+    );
+  });
+  expect(container.textContent).toContain("In-flight tasks (1)");
+  expect(container.textContent).toContain("#42 Ship P8 UI");
+  expect(container.textContent).toContain("Group chat continues normally.");
+  await act(async () => root.unmount());
+  container.remove();
+  taskboardSnapshots.clear();
 });

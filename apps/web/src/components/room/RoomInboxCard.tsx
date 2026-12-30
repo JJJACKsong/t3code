@@ -1,3 +1,9 @@
+import { useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { TaskboardTask } from "@t3tools/contracts/taskboard";
+import { taskboardEnvironment } from "~/taskboard/taskboardAtoms";
+import { useThreadOutline, useQuietThreadShell } from "~/state/entities";
+import { findLatestTaskList } from "~/session-logic";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
@@ -14,7 +20,8 @@ import {
 } from "@t3tools/contracts/room";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { remoteWorkLabel, taskCompositeKey } from "@t3tools/client-runtime/taskboard";
+import { T, useGT, Var, useMessages } from "gt-react";
 import {
   AlertTriangleIcon,
   CheckCheckIcon,
@@ -62,11 +69,14 @@ import { dispatchContextOptions, RoomSelect } from "./RoomSelect";
 import { RoomWhiteboard } from "./RoomWhiteboard";
 import {
   countOwnerUnreadSummaries,
+  extractUnconfirmedHandles,
   selectFailedSeats,
+  selectRoomWork,
   selectTurnSummaryCards,
   selectStoppedSeats,
   sortRoomSeatsByPriority,
 } from "./roomInbox.logic";
+import { roomUnconfirmedHandlesFor } from "./roomDeliveryState";
 import { useRoomSeatActions } from "./useRoomSeatActions";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -725,13 +735,257 @@ function SeatNotice(props: {
   );
 }
 
+type PanelRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+
+function TaskLink({
+  task,
+  host,
+  environmentId,
+  environmentLabel,
+}: {
+  task: TaskboardTask;
+  host: EnvironmentId;
+  environmentId?: EnvironmentId | undefined;
+  environmentLabel?: string | undefined;
+}) {
+  const navigate = useNavigate();
+  const targetEnv = environmentId ?? host;
+  const showEnv = targetEnv !== host || Boolean(environmentLabel);
+  return (
+    <button
+      type="button"
+      className="flex w-full min-w-0 items-baseline gap-1 text-left text-xs font-medium hover:underline"
+      onClick={() => void navigate({ to: "/board", search: { env: targetEnv, taskId: task.id } })}
+    >
+      <span className="shrink-0 text-primary tabular-nums">#{task.id}</span>
+      {showEnv ? (
+        <span className="shrink-0 rounded bg-muted px-1 py-px text-3xs font-normal text-muted-foreground">
+          {environmentLabel ?? targetEnv}
+        </span>
+      ) : null}
+      <span className="line-clamp-2 min-w-0 break-all">{task.title}</span>
+    </button>
+  );
+}
+
+// Only inspect the already-open thread. Other seats must not pull in their timelines.
+function useCurrentStep(ref: PanelRef) {
+  const shell = useQuietThreadShell(ref);
+  const active = shell?.runtime?.activeRunId;
+  const outline = useThreadOutline(active ? ref : null)?.projection;
+  if (!active || !outline) return null;
+  const list = findLatestTaskList(outline);
+  if (!list || list.status === "completed" || (list.reportedByRunId ?? list.runId) !== active)
+    return null;
+  const i = list.steps.findIndex((s) => s.status === "running");
+  return i < 0 ? null : (
+    <div className="line-clamp-2 text-2xs break-words text-foreground/90">
+      <span className="text-muted-foreground tabular-nums">
+        {i + 1}/{list.steps.length}
+      </span>{" "}
+      {list.steps[i]?.text}
+    </div>
+  );
+}
+
+function WorkToggle({
+  count,
+  expanded,
+  toggle,
+}: {
+  count: number;
+  expanded: boolean;
+  toggle: () => void;
+}) {
+  const gt = useGT();
+  return count > 2 ? (
+    <button
+      type="button"
+      className="text-2xs text-muted-foreground hover:text-foreground"
+      onClick={toggle}
+      aria-expanded={expanded}
+    >
+      {expanded ? gt`Show less` : gt`Show more`}
+      {!expanded ? " (+" + (count - 2) + ")" : null}
+    </button>
+  ) : null;
+}
+function WorkDetails({
+  tasks,
+  host,
+  taskEnvironmentId,
+  taskEnvironmentLabel,
+  step,
+  viewer,
+}: {
+  tasks: readonly TaskboardTask[];
+  host: EnvironmentId;
+  taskEnvironmentId?: EnvironmentId | undefined;
+  taskEnvironmentLabel?: string | undefined;
+  step: React.ReactNode;
+  viewer: PanelRef | null;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const resolve = useMessages();
+  const children = useThreadOutline(tasks.length ? viewer : null)?.projection.subagents;
+  const next = tasks.length === 1 ? tasks[0]?.nextStep?.trim() : null;
+  const ownerEnv = taskEnvironmentId ?? host;
+  return (
+    <>
+      {(expanded ? tasks : tasks.slice(0, 2)).map((task) => {
+        const child = children?.findLast(
+          (c) =>
+            c.taskboardTaskId === task.id &&
+            c.taskboardEnvironmentId === ownerEnv &&
+            c.remoteChild &&
+            c.result === null &&
+            (c.status === "pending" || c.status === "running" || c.status === "waiting"),
+        );
+        return (
+          <div key={taskCompositeKey(ownerEnv, task.id)} className="min-w-0">
+            <TaskLink
+              task={task}
+              host={host}
+              environmentId={ownerEnv}
+              environmentLabel={ownerEnv !== host ? taskEnvironmentLabel : undefined}
+            />
+            {child?.remoteChild ? (
+              <div className="line-clamp-2 break-words text-2xs text-muted-foreground">
+                {child.remoteChild.label} ·{" "}
+                {remoteWorkLabel(
+                  { status: child.remoteChild.waitingForInput ? "waiting" : child.status },
+                  resolve,
+                )}
+                {child.progress ? " · " + child.progress : null}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+      <WorkToggle count={tasks.length} expanded={expanded} toggle={() => setExpanded(!expanded)} />
+      {step}
+      {next && !step ? (
+        <div className="truncate text-2xs text-muted-foreground">
+          <T>Next step</T> · {next}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function SessionWork({ panelRef, tasks }: { panelRef: PanelRef; tasks: readonly TaskboardTask[] }) {
+  const step = useCurrentStep(panelRef);
+  const doing = tasks.filter((t) => t.status === "doing");
+  if (!doing.length && !step) return null;
+  return (
+    <section className="space-y-1 px-3 py-2">
+      <h3 className="text-2xs font-medium text-muted-foreground">
+        <T context="current work in the thread sidebar">In progress</T>
+      </h3>
+      <WorkDetails viewer={panelRef} tasks={doing} host={panelRef.environmentId} step={step} />
+    </section>
+  );
+}
+
+function useSeatTrigger(panelRef: PanelRef) {
+  const trigger = useSideThreadTrigger();
+  const navigate = useNavigate();
+  return (seat: ProjectRoomSeatView) =>
+    trigger((intent) =>
+      openSideThread({
+        threadRef: scopeThreadRef(seat.environmentId, seat.threadId),
+        panelRef,
+        intent,
+        navigate: (ref) =>
+          void navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(ref),
+          }),
+      }),
+    );
+}
+
+function RoomWork({
+  seats,
+  panelRef,
+}: {
+  seats: readonly ProjectRoomSeatView[];
+  panelRef: PanelRef;
+}) {
+  const snapshot = useAtomValue(taskboardEnvironment.snapshot(panelRef.environmentId));
+  const work = selectRoomWork(
+    seats,
+    AsyncResult.getOrElse(snapshot, () => null)?.tasks ?? [],
+    panelRef,
+  );
+  const [expanded, setExpanded] = useState(false);
+  const step = useCurrentStep(panelRef);
+  const seatTrigger = useSeatTrigger(panelRef);
+  const gt = useGT();
+  if (!work.length) return null;
+  return (
+    <section className="space-y-1.5 px-1">
+      <h3 className="flex items-center gap-1.5 text-2xs font-medium text-foreground">
+        <ClipboardListIcon aria-hidden className="size-3.5 text-primary" />
+        <T context="current work in the thread sidebar">In progress</T>
+      </h3>
+      {(expanded ? work : work.slice(0, 2)).map(({ seat, live, tasks }) => {
+        const current =
+          seat.environmentId === panelRef.environmentId && seat.threadId === panelRef.threadId;
+        const open = seatTrigger(seat);
+        return (
+          <div
+            key={seat.seatId}
+            className={cn(
+              "min-w-0 space-y-0.5 border-l-2 pl-2",
+              live ? "border-primary/60" : "border-border",
+            )}
+          >
+            <button
+              type="button"
+              {...open}
+              className="flex w-full items-center gap-1 text-left text-2xs text-muted-foreground hover:text-foreground"
+            >
+              <span className="min-w-0 flex-1 truncate">
+                @{seat.name || seat.handle}
+                {seat.environmentLabel ? " · " + seat.environmentLabel : ""}
+              </span>
+              <span className="shrink-0">
+                {seat.environmentStatus === "offline"
+                  ? gt`Offline`
+                  : seat.environmentStatus === "connecting"
+                    ? gt`Connecting`
+                    : stateBadgeText(seat.state, gt)}
+              </span>
+            </button>
+            <WorkDetails
+              tasks={tasks}
+              host={panelRef.environmentId}
+              viewer={current ? panelRef : null}
+              step={live && current ? step : null}
+            />
+            {!tasks.length && !(current && step) ? (
+              <div className="truncate text-xs">{seat.threadTitle || seat.activeRunSummary}</div>
+            ) : null}
+          </div>
+        );
+      })}
+      <WorkToggle count={work.length} expanded={expanded} toggle={() => setExpanded(!expanded)} />
+    </section>
+  );
+}
+
 export function RoomInboxCard(props: {
+  readonly sessionTasks?: readonly TaskboardTask[];
+  readonly unconfirmedHandles?: readonly string[];
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
   const gt = useGT();
-  const navigate = useNavigate();
-  const trigger = useSideThreadTrigger();
+  const seatTrigger = useSeatTrigger({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+  });
   const operateDenied = useEnvironmentScopeDenied(
     props.environmentId,
     AuthOrchestrationOperateScope,
@@ -743,16 +997,37 @@ export function RoomInboxCard(props: {
     }),
   );
   const markOwnerRead = useAtomCommand(roomsEnvironment.markOwnerRead, { reportFailure: true });
+  const [historyRoom, setHistoryRoom] = useState<RoomId | null>(null);
+  const [seatList, setSeatList] = useState<{ roomId: RoomId; open: boolean } | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [handoffCardSeatId, setHandoffCardSeatId] = useState<string | null>(null);
   const [editingSeatId, setEditingSeatId] = useState<string | null>(null);
 
   const detail = sub.data?.detail ?? null;
   const seatActions = useRoomSeatActions(props.environmentId, detail?.room.id ?? null);
-  if (detail === null) return null;
+  const fallbackUnconfirmedAtom = roomUnconfirmedHandlesFor(
+    props.environmentId,
+    (detail?.room.id ?? "__none__") as RoomId,
+  );
+  const storedUnconfirmed = useAtomValue(fallbackUnconfirmedAtom);
+  const unconfirmedHandles = extractUnconfirmedHandles({
+    unconfirmedHandles: [...(props.unconfirmedHandles ?? []), ...storedUnconfirmed],
+  });
+  if (detail === null)
+    return props.sessionTasks && sub.data ? (
+      <SessionWork panelRef={props} tasks={props.sessionTasks} />
+    ) : null;
 
   const panelRef = { environmentId: props.environmentId, threadId: props.threadId };
   const sortedSeats = sortRoomSeatsByPriority(detail.seats);
+  const showHistory = historyRoom === detail.room.id;
+  const showSeats =
+    seatList?.roomId === detail.room.id
+      ? seatList.open
+      : !sortedSeats.some((s) => s.state === "working" || s.state === "cooking") ||
+        sortedSeats.some(
+          (s) => s.contextWatermark?.level === "warn" || s.contextWatermark?.level === "urgent",
+        );
   const failedSeats = selectFailedSeats(sortedSeats);
   const stoppedSeats = selectStoppedSeats(sortedSeats);
   const summaryCards = selectTurnSummaryCards(detail.entries, 10);
@@ -798,7 +1073,7 @@ export function RoomInboxCard(props: {
               <Var>{pendingCount}</Var>
             </span>
           ) : null}
-          {unreadSummaries > 0 ? (
+          {showHistory && !collapsed && unreadSummaries > 0 ? (
             <Button
               type="button"
               size="xs"
@@ -860,6 +1135,26 @@ export function RoomInboxCard(props: {
             </div>
           ) : null}
 
+          {unconfirmedHandles.length > 0 ? (
+            <div
+              role="status"
+              data-testid="room-unconfirmed-delivery-banner"
+              className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-2 text-2xs text-warning-foreground"
+            >
+              <AlertTriangleIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+              <p className="min-w-0 leading-relaxed">
+                <T>
+                  Delivery unconfirmed for{" "}
+                  <Var>{unconfirmedHandles.map((h) => `@${h}`).join(", ")}</Var>. Paused. Verify
+                  receipt before resending.
+                </T>
+              </p>
+            </div>
+          ) : null}
+
+          {detail.room.pausedAt == null && detail.room.archivedAt == null ? (
+            <RoomWork key={detail.room.id} seats={sortedSeats} panelRef={panelRef} />
+          ) : null}
           <RoomWhiteboard
             environmentId={props.environmentId}
             room={detail.room}
@@ -867,213 +1162,229 @@ export function RoomInboxCard(props: {
           />
 
           <div className="flex flex-col gap-0.5">
-            <div className="px-1 text-3xs font-medium text-muted-foreground">
+            <button
+              type="button"
+              aria-expanded={showSeats}
+              onClick={() => setSeatList({ roomId: detail.room.id, open: !showSeats })}
+              className="flex items-center gap-1 px-1 text-2xs font-medium text-muted-foreground hover:text-foreground"
+            >
+              <ChevronRightIcon aria-hidden className={cn("size-3", showSeats && "rotate-90")} />
               <T>
                 Seats (<Var>{sortedSeats.length}</Var>)
               </T>
-            </div>
-            {sortedSeats.map((seat) => {
-              const openSeat = trigger((intent) => {
-                openSideThread({
-                  threadRef: scopeThreadRef(seat.environmentId, seat.threadId),
-                  panelRef,
-                  intent,
-                  navigate: (ref) =>
-                    void navigate({
-                      to: "/$environmentId/$threadId",
-                      params: buildThreadRouteParams(ref),
-                    }),
-                });
-              });
-              const watermarkLabel = contextUsageLabel(seat.contextWatermark, gt);
-              const watermarkLevel = seat.contextWatermark?.level ?? "ok";
-              const isOffline = seat.environmentStatus === "offline";
-              const isConnecting = seat.environmentStatus === "connecting";
-              return (
-                <div
-                  key={seat.seatId}
-                  className="group/seat flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-black/[0.045] dark:hover:bg-white/[0.06]"
-                >
-                  <ThreadDetailsControl
-                    size="sm"
-                    variant="ghost"
-                    part="row"
-                    multiline
-                    {...openSeat}
+            </button>
+            {showSeats &&
+              sortedSeats.map((seat) => {
+                const openSeat = seatTrigger(seat);
+                const watermarkLabel = contextUsageLabel(seat.contextWatermark, gt);
+                const watermarkLevel = seat.contextWatermark?.level ?? "ok";
+                const isOffline = seat.environmentStatus === "offline";
+                const isConnecting = seat.environmentStatus === "connecting";
+                return (
+                  <div
+                    key={seat.seatId}
+                    className="group/seat flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-black/[0.045] dark:hover:bg-white/[0.06]"
                   >
+                    <ThreadDetailsControl
+                      size="sm"
+                      variant="ghost"
+                      part="row"
+                      multiline
+                      {...openSeat}
+                    >
+                      <span
+                        aria-hidden
+                        className={cn("size-1.5 shrink-0 rounded-full", stateDotClass(seat.state))}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1 truncate text-xs font-medium text-foreground/90">
+                          <span className="truncate">@{seat.name || seat.handle}</span>
+                          {seat.role === "lead" ? (
+                            <span className="shrink-0 rounded bg-primary/10 px-1 py-px text-3xs text-primary">
+                              <T>lead</T>
+                            </span>
+                          ) : null}
+                          {seat.isRemote && seat.environmentLabel ? (
+                            <span className="shrink-0 rounded bg-muted px-1 py-px text-3xs text-muted-foreground">
+                              {seat.environmentLabel}
+                            </span>
+                          ) : null}
+                          {isOffline ? (
+                            <span className="shrink-0 rounded bg-destructive/15 px-1 py-px text-3xs text-destructive">
+                              <T>offline</T>
+                            </span>
+                          ) : isConnecting ? (
+                            <span className="shrink-0 rounded bg-warning/15 px-1 py-px text-3xs text-warning-foreground">
+                              <T>connecting</T>
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="flex min-w-0 flex-wrap items-center gap-1 text-3xs text-muted-foreground">
+                          <span className="truncate">{seat.projectTitle}</span>
+                          {seat.workspaceMode === "worktree" ? (
+                            <span className="inline-flex items-center gap-0.5 font-mono">
+                              <GitBranchIcon aria-hidden className="size-2.5" />
+                              <span>{seat.branch ?? gt`worktree`}</span>
+                            </span>
+                          ) : seat.workspaceMode === "local" ? (
+                            <span>
+                              {gt({
+                                context: "room seat that edits the project folder",
+                              })`project folder`}
+                            </span>
+                          ) : (
+                            <span>{gt`read-only`}</span>
+                          )}
+                          {watermarkLabel ? (
+                            <span
+                              className={cn(
+                                "rounded px-1 py-px tabular-nums",
+                                seat.contextWatermark?.usageUnknown
+                                  ? "bg-muted/70 text-muted-foreground"
+                                  : watermarkLevel === "urgent"
+                                    ? "bg-destructive/15 text-destructive"
+                                    : watermarkLevel === "warn"
+                                      ? "bg-warning/20 text-warning-foreground"
+                                      : "bg-muted/70 text-muted-foreground",
+                              )}
+                            >
+                              {watermarkLabel}
+                            </span>
+                          ) : null}
+                        </span>
+                      </span>
+                      {!isOffline && !isConnecting ? (
+                        <span className="shrink-0 text-2xs text-muted-foreground">
+                          {stateBadgeText(seat.state, gt)}
+                        </span>
+                      ) : null}
+                    </ThreadDetailsControl>
                     <span
-                      aria-hidden
-                      className={cn("size-1.5 shrink-0 rounded-full", stateDotClass(seat.state))}
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1 truncate text-xs font-medium text-foreground/90">
-                        <span className="truncate">@{seat.name || seat.handle}</span>
-                        {seat.role === "lead" ? (
-                          <span className="shrink-0 rounded bg-primary/10 px-1 py-px text-3xs text-primary">
-                            <T>lead</T>
-                          </span>
-                        ) : null}
-                        {seat.isRemote && seat.environmentLabel ? (
-                          <span className="shrink-0 rounded bg-muted px-1 py-px text-3xs text-muted-foreground">
-                            {seat.environmentLabel}
-                          </span>
-                        ) : null}
-                        {isOffline ? (
-                          <span className="shrink-0 rounded bg-destructive/15 px-1 py-px text-3xs text-destructive">
-                            <T>offline</T>
-                          </span>
-                        ) : isConnecting ? (
-                          <span className="shrink-0 rounded bg-warning/15 px-1 py-px text-3xs text-warning-foreground">
-                            <T>connecting</T>
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="flex min-w-0 flex-wrap items-center gap-1 text-3xs text-muted-foreground">
-                        <span className="truncate">{seat.projectTitle}</span>
-                        {seat.workspaceMode === "worktree" ? (
-                          <span className="inline-flex items-center gap-0.5 font-mono">
-                            <GitBranchIcon aria-hidden className="size-2.5" />
-                            <span>{seat.branch ?? gt`worktree`}</span>
-                          </span>
-                        ) : seat.workspaceMode === "local" ? (
-                          <span>
-                            {gt({
-                              context: "room seat that edits the project folder",
-                            })`project folder`}
-                          </span>
-                        ) : (
-                          <span>{gt`read-only`}</span>
-                        )}
-                        {watermarkLabel ? (
-                          <span
-                            className={cn(
-                              "rounded px-1 py-px tabular-nums",
-                              seat.contextWatermark?.usageUnknown
-                                ? "bg-muted/70 text-muted-foreground"
-                                : watermarkLevel === "urgent"
-                                  ? "bg-destructive/15 text-destructive"
+                      className={cn(
+                        "flex shrink-0 items-center gap-0.5 transition-opacity",
+                        watermarkLevel === "warn" || watermarkLevel === "urgent"
+                          ? "opacity-100"
+                          : "opacity-0 group-hover/seat:opacity-100 focus-within:opacity-100",
+                      )}
+                    >
+                      <Menu>
+                        <MenuTrigger
+                          render={
+                            <Button
+                              type="button"
+                              size="icon-xs"
+                              variant={
+                                watermarkLevel === "urgent"
+                                  ? "destructive"
                                   : watermarkLevel === "warn"
-                                    ? "bg-warning/20 text-warning-foreground"
-                                    : "bg-muted/70 text-muted-foreground",
-                            )}
-                          >
-                            {watermarkLabel}
-                          </span>
-                        ) : null}
-                      </span>
+                                    ? "secondary"
+                                    : "ghost"
+                              }
+                              aria-label={gt`Seat actions for ${{ name: seat.name || seat.handle }}`}
+                            />
+                          }
+                        >
+                          <MoreHorizontalIcon aria-hidden className="size-3" />
+                        </MenuTrigger>
+                        <MenuPopup align="end">
+                          <MenuItem onClick={() => setHandoffCardSeatId(seat.seatId)}>
+                            <ClipboardListIcon aria-hidden className="size-3.5" />
+                            <span>
+                              <T>Edit handoff card</T>
+                            </span>
+                          </MenuItem>
+                          {!operateDenied ? (
+                            <>
+                              <MenuItem onClick={() => setEditingSeatId(seat.seatId)}>
+                                <PencilIcon aria-hidden className="size-3.5" />
+                                <span>
+                                  <T>Edit seat</T>
+                                </span>
+                              </MenuItem>
+                              <MenuSeparator />
+                              <MenuItem
+                                disabled={seatActions.busySeatId !== null || isOffline}
+                                onClick={() => void seatActions.handoff(seat, "handoff")}
+                              >
+                                <RefreshCwIcon aria-hidden className="size-3.5" />
+                                <span>
+                                  <T>Handoff with card…</T>
+                                </span>
+                              </MenuItem>
+                              <MenuItem
+                                disabled={seatActions.busySeatId !== null || isOffline}
+                                onClick={() => void seatActions.handoff(seat, "clean")}
+                              >
+                                <RotateCcwIcon aria-hidden className="size-3.5" />
+                                <span>
+                                  <T>Clean start…</T>
+                                </span>
+                              </MenuItem>
+                              {seat.role !== "lead" ? (
+                                <>
+                                  <MenuSeparator />
+                                  <MenuItem
+                                    variant="destructive"
+                                    disabled={seatActions.busySeatId !== null}
+                                    onClick={() => void seatActions.remove(seat)}
+                                  >
+                                    <XIcon aria-hidden className="size-3.5" />
+                                    <span>
+                                      <T>Remove seat…</T>
+                                    </span>
+                                  </MenuItem>
+                                </>
+                              ) : null}
+                            </>
+                          ) : null}
+                        </MenuPopup>
+                      </Menu>
                     </span>
-                    <span className="shrink-0 text-2xs text-muted-foreground">
-                      {stateBadgeText(seat.state, gt)}
-                    </span>
-                  </ThreadDetailsControl>
-                  <span
-                    className={cn(
-                      "flex shrink-0 items-center gap-0.5 transition-opacity",
-                      watermarkLevel === "warn" || watermarkLevel === "urgent"
-                        ? "opacity-100"
-                        : "opacity-0 group-hover/seat:opacity-100 focus-within:opacity-100",
-                    )}
-                  >
-                    <Menu>
-                      <MenuTrigger
-                        render={
-                          <Button
-                            type="button"
-                            size="icon-xs"
-                            variant={
-                              watermarkLevel === "urgent"
-                                ? "destructive"
-                                : watermarkLevel === "warn"
-                                  ? "secondary"
-                                  : "ghost"
-                            }
-                            aria-label={gt`Seat actions for ${{ name: seat.name || seat.handle }}`}
-                          />
-                        }
-                      >
-                        <MoreHorizontalIcon aria-hidden className="size-3" />
-                      </MenuTrigger>
-                      <MenuPopup align="end">
-                        <MenuItem onClick={() => setHandoffCardSeatId(seat.seatId)}>
-                          <ClipboardListIcon aria-hidden className="size-3.5" />
-                          <span>
-                            <T>Edit handoff card</T>
-                          </span>
-                        </MenuItem>
-                        {!operateDenied ? (
-                          <>
-                            <MenuItem onClick={() => setEditingSeatId(seat.seatId)}>
-                              <PencilIcon aria-hidden className="size-3.5" />
-                              <span>
-                                <T>Edit seat</T>
-                              </span>
-                            </MenuItem>
-                            <MenuSeparator />
-                            <MenuItem
-                              disabled={seatActions.busySeatId !== null || isOffline}
-                              onClick={() => void seatActions.handoff(seat, "handoff")}
-                            >
-                              <RefreshCwIcon aria-hidden className="size-3.5" />
-                              <span>
-                                <T>Handoff with card…</T>
-                              </span>
-                            </MenuItem>
-                            <MenuItem
-                              disabled={seatActions.busySeatId !== null || isOffline}
-                              onClick={() => void seatActions.handoff(seat, "clean")}
-                            >
-                              <RotateCcwIcon aria-hidden className="size-3.5" />
-                              <span>
-                                <T>Clean start…</T>
-                              </span>
-                            </MenuItem>
-                            {seat.role !== "lead" ? (
-                              <>
-                                <MenuSeparator />
-                                <MenuItem
-                                  variant="destructive"
-                                  disabled={seatActions.busySeatId !== null}
-                                  onClick={() => void seatActions.remove(seat)}
-                                >
-                                  <XIcon aria-hidden className="size-3.5" />
-                                  <span>
-                                    <T>Remove seat…</T>
-                                  </span>
-                                </MenuItem>
-                              </>
-                            ) : null}
-                          </>
-                        ) : null}
-                      </MenuPopup>
-                    </Menu>
-                  </span>
-                </div>
-              );
-            })}
+                  </div>
+                );
+              })}
           </div>
 
           <RoomWorkflowsCard environmentId={props.environmentId} roomId={detail.room.id} />
 
           {summaryCards.length > 0 ? (
             <div className="flex flex-col gap-1">
-              <div className="px-1 text-3xs font-medium text-muted-foreground">
-                <T>Turn summaries</T>
-              </div>
-              {summaryCards.map((entry) => {
-                const sourceSeat =
-                  entry.sourceThreadId === null
-                    ? undefined
-                    : detail.seats.find((seat) => seat.threadId === entry.sourceThreadId);
-                return (
-                  <TurnSummaryRow
-                    key={entry.id}
-                    entry={entry}
-                    unread={entry.seq > detail.room.ownerLastReadSeq}
-                    sourceEnvironmentId={sourceSeat?.environmentId ?? props.environmentId}
-                    panelRef={panelRef}
-                  />
-                );
-              })}
+              <button
+                type="button"
+                aria-expanded={showHistory}
+                onClick={() => setHistoryRoom(showHistory ? null : detail.room.id)}
+                className="flex items-center gap-1 px-1 text-2xs font-medium text-muted-foreground hover:text-foreground"
+              >
+                <ChevronRightIcon
+                  aria-hidden
+                  className={cn("size-3", showHistory && "rotate-90")}
+                />
+                <T>Recent activity</T>
+                {unreadSummaries > 0 ? (
+                  <span aria-hidden className="size-1.5 rounded-full bg-primary" />
+                ) : null}
+                <span className="tabular-nums">{summaryCards.length}</span>
+              </button>
+              {showHistory &&
+                summaryCards.map((entry) => {
+                  const sourceSeat =
+                    entry.sourceThreadId === null
+                      ? undefined
+                      : detail.seats.find((seat) => seat.threadId === entry.sourceThreadId);
+                  return (
+                    <TurnSummaryRow
+                      key={entry.id}
+                      entry={entry}
+                      unread={entry.seq > detail.room.ownerLastReadSeq}
+                      sourceEnvironmentId={
+                        entry.sourceEnvironmentId ??
+                        sourceSeat?.environmentId ??
+                        props.environmentId
+                      }
+                      panelRef={panelRef}
+                    />
+                  );
+                })}
             </div>
           ) : null}
         </div>

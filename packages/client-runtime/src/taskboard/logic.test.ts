@@ -1,8 +1,9 @@
 import { mSource } from "gt-i18n";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, NodeId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   emptyTaskboardLinkSummary,
   type TaskboardEvent,
+  type TaskboardRemoteWork,
   type TaskboardTask,
 } from "@t3tools/contracts/taskboard";
 import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
@@ -17,6 +18,11 @@ import {
   computeTaskboardSummary,
   isSafeHttpUrl,
   isStaleDoingTask,
+  isTaskboardRevisionConflictError,
+  isTaskboardUnsupportedError,
+  parseTaskCompositeKey,
+  summarizeRemoteWorkAttempts,
+  taskCompositeKey,
   matchTaskForThread,
   matchTasksForThread,
   mergeTaskboardEnvironmentOptions,
@@ -645,4 +651,73 @@ it("formats relative task times", () => {
   expect(formatTaskRelativeTime("2026-12-10T05:50:00.000Z", now, mSource)).toBe("10m ago");
   expect(formatTaskRelativeTime("2026-12-10T03:00:00.000Z", now, mSource)).toBe("3h ago");
   expect(formatTaskRelativeTime("2026-12-08T06:00:00.000Z", now, mSource)).toBe("2d ago");
+});
+
+it("builds and parses composite task keys safely even when environmentId contains colons", () => {
+  const key = taskCompositeKey("env:linux:primary", 42);
+  expect(key).toBe("env:linux:primary:42");
+  expect(parseTaskCompositeKey(key)).toEqual({
+    environmentId: EnvironmentId.make("env:linux:primary"),
+    taskId: 42,
+  });
+  expect(parseTaskCompositeKey("no-colon")).toBeNull();
+  expect(parseTaskCompositeKey("env:0")).toBeNull();
+  expect(parseTaskCompositeKey("env:abc")).toBeNull();
+});
+
+it("classifies unsupported taskboard errors and revision conflicts", () => {
+  expect(
+    isTaskboardUnsupportedError({ _tag: "TaskboardError", reason: "unsupported_remote_operation" }),
+  ).toBe(true);
+  expect(isTaskboardUnsupportedError(new Error("Unknown request tag: taskboard.list"))).toBe(true);
+  expect(
+    isTaskboardUnsupportedError(new Error("This taskboard operation is only available locally.")),
+  ).toBe(true);
+  expect(isTaskboardUnsupportedError(new Error("network offline"))).toBe(false);
+
+  expect(
+    isTaskboardRevisionConflictError({ _tag: "TaskboardError", reason: "revision_conflict" }),
+  ).toBe(true);
+  expect(
+    isTaskboardRevisionConflictError(
+      new Error("Taskboard revision conflict. Refresh before retrying."),
+    ),
+  ).toBe(true);
+  expect(isTaskboardRevisionConflictError(new Error("invalid_input"))).toBe(false);
+});
+
+it("summarizes remote work attempt history with unstopped and pending request counts", () => {
+  const attempts: ReadonlyArray<TaskboardRemoteWork> = [
+    {
+      id: NodeId.make("run-2"),
+      environmentId: EnvironmentId.make("linux"),
+      threadId: ThreadId.make("worker-2"),
+      label: "Worker 2",
+      status: "waiting",
+      summary: "Needs approval to publish",
+      updatedAt: "2026-12-10T06:00:00.000Z",
+      startedAt: "2026-12-10T05:55:00.000Z",
+      stoppedThere: false,
+      pendingRequests: [{ kind: "approval", requestId: "req-1" }],
+    },
+    {
+      id: NodeId.make("run-1"),
+      environmentId: EnvironmentId.make("linux"),
+      threadId: ThreadId.make("worker-1"),
+      label: "Worker 1",
+      status: "completed",
+      summary: "First draft complete",
+      updatedAt: "2026-12-10T05:30:00.000Z",
+      startedAt: "2026-12-10T05:00:00.000Z",
+      completedAt: "2026-12-10T05:30:00.000Z",
+      stoppedThere: true,
+    },
+  ];
+  const summary = summarizeRemoteWorkAttempts(attempts);
+  expect(summary.hasHistory).toBe(true);
+  expect(summary.latest?.id).toBe("run-2");
+  expect(summary.previous).toHaveLength(1);
+  expect(summary.activeCount).toBe(1);
+  expect(summary.unstoppedCount).toBe(1);
+  expect(summary.pendingRequestCount).toBe(1);
 });

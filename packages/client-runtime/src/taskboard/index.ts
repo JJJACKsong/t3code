@@ -12,6 +12,12 @@ import {
 } from "../state/runtime.ts";
 export {
   indexTaskThreads,
+  taskCompositeKey,
+  parseTaskCompositeKey,
+  isTaskboardUnsupportedError,
+  isTaskboardRevisionConflictError,
+  type RemoteWorkAttemptsSummary,
+  summarizeRemoteWorkAttempts,
   taskMoveGroups,
   computeColumnReorder,
   taskWaitingForUser,
@@ -26,6 +32,7 @@ export {
   isSafeHttpUrl,
   isStaleDoingTask,
   formatTaskRelativeTime,
+  remoteWorkLabel,
   buildTaskThreadTitle,
   buildTaskRelayPrompt,
   type TaskboardSummaryMetrics,

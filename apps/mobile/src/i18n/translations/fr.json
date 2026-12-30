@@ -1,4 +1,8 @@
 {
+  "5fd3e9d8430ef53c": "En attente",
+  "4ca2baf7556ee2af": "En attente de réponse",
+  "75ca6ff66da4e83e": "Résultat reçu",
+  "8e87a705b94895b2": "En cours",
   "50b334d6f70f8d11": "Audio brut",
   "e5b62c3f63ffccc9": "Joignez un enregistrement sans le transcrire si le modèle accepte les fichiers audio.",
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",

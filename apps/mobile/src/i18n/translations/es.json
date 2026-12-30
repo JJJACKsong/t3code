@@ -1,4 +1,8 @@
 {
+  "5fd3e9d8430ef53c": "En cola",
+  "4ca2baf7556ee2af": "Esperando respuesta",
+  "75ca6ff66da4e83e": "Resultado recibido",
+  "8e87a705b94895b2": "En ejecución",
   "50b334d6f70f8d11": "Audio original",
   "e5b62c3f63ffccc9": "Adjunta la grabación sin transcribirla cuando el modelo admita audio.",
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",

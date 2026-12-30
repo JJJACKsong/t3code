@@ -21,6 +21,9 @@ import { describe, expect, it } from "vite-plus/test";
 import { presentThreadShell, type EnvironmentThreadShell } from "./state/models.ts";
 import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
+  dedupeRoomEntriesById,
+  filterNewRoomEntriesAfter,
+  roomEntryCompositeKey,
   roomLinkCards,
   roomChatKey,
   roomAttachmentLimitExceeded,
@@ -1245,4 +1248,113 @@ it("offers the members a typed @ may mean", () => {
   expect(found("ask @check")).toEqual(["beta"]);
   expect(found("ask @beta ")).toBeNull();
   expect(found("me@beta")).toBeNull();
+});
+
+it("deduplicates room entries by (roomId, id) and respects notification watermarks across reconnects", () => {
+  const mkEntry = (roomId: RoomId, id: string, seq: number, text: string): ProjectRoomEntry => ({
+    id: RoomEntryId.make(id),
+    roomId,
+    seq,
+    kind: "agent_post",
+    fromSeatId: RoomSeatId.make("seat-1"),
+    fromHandle: RoomHandle.make("worker"),
+    sourceEnvironmentId: ENV_ID,
+    sourceThreadId: ThreadId.make("t-1"),
+    sourceRunId: null,
+    toHandles: [],
+    wokenHandles: [],
+    proposedWakeHandles: [],
+    proposalApprovedAt: null,
+    runStatus: null,
+    visibility: "room",
+    text,
+    artifactRefs: [],
+    createdAt: IsoDateTime.make("2026-12-20T00:00:00.000Z"),
+  });
+  const e1 = mkEntry(ROOM_ID, "e-1", 1, "first");
+  const e2 = mkEntry(ROOM_ID, "e-2", 2, "old");
+  const e2Updated = mkEntry(ROOM_ID, "e-2", 2, "updated");
+  const e3 = mkEntry(ROOM_ID, "e-3", 3, "new");
+  const otherRoomE1 = mkEntry(ARCHIVED_ROOM_ID, "e-1", 1, "other");
+
+  expect(
+    dedupeRoomEntriesById([e2, e1, e2Updated, otherRoomE1]).map(
+      (e) => `${e.roomId}:${e.id}:${e.text}`,
+    ),
+  ).toEqual([`${ROOM_ID}:e-1:first`, `${ARCHIVED_ROOM_ID}:e-1:other`, `${ROOM_ID}:e-2:updated`]);
+
+  const seen = new Set([roomEntryCompositeKey(ROOM_ID, "e-2")]);
+  expect(
+    filterNewRoomEntriesAfter([e1, e2, e3], { seq: 1, seenKeys: seen }).map((e) => e.id),
+  ).toEqual(["e-3"]);
+});
+
+it("resolves cross-environment same-id task cards without collapsing or misattributing them", () => {
+  const remoteEnv = EnvironmentId.make("env-remote");
+  const tLocal = ThreadId.make("thread-local");
+  const tRemote = ThreadId.make("thread-remote");
+  const items = [
+    {
+      type: "member_bubble" as const,
+      id: "m-1",
+      seq: 1,
+      fromSeatId: "s-local",
+      fromHandle: "local",
+      sourceEnvironmentId: ENV_ID,
+      sourceThreadId: tLocal,
+      text: "Working on #1",
+      artifactRefs: [],
+      isWorkflow: false,
+      createdAt: "2026-12-20T00:00:00.000Z",
+    },
+    {
+      type: "member_bubble" as const,
+      id: "m-2",
+      seq: 2,
+      fromSeatId: "s-remote",
+      fromHandle: "remote",
+      sourceEnvironmentId: remoteEnv,
+      sourceThreadId: tRemote,
+      text: "Also working on #1",
+      artifactRefs: [],
+      isWorkflow: false,
+      createdAt: "2026-12-20T00:01:00.000Z",
+    },
+  ] as unknown as Parameters<typeof roomLinkCards>[1];
+  const cards = roomLinkCards(
+    ENV_ID,
+    items,
+    [],
+    [],
+    [
+      {
+        id: 1,
+        title: "Local task 1",
+        status: "doing",
+        currentThreadId: tLocal,
+        closedThreadId: "",
+        environmentId: ENV_ID,
+      },
+      {
+        id: 1,
+        title: "Remote task 1",
+        status: "doing",
+        currentThreadId: tRemote,
+        closedThreadId: "",
+        environmentId: remoteEnv,
+        environmentLabel: "Linux box",
+      },
+    ],
+    String,
+  );
+  expect(cards.get(1)?.[0]).toMatchObject({
+    title: "Local task 1",
+    environmentLabel: ENV_ID,
+    target: { environmentId: ENV_ID, taskId: 1 },
+  });
+  expect(cards.get(2)?.[0]).toMatchObject({
+    title: "Remote task 1",
+    environmentLabel: "Linux box",
+    target: { environmentId: remoteEnv, taskId: 1 },
+  });
 });

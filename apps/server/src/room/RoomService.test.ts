@@ -9,6 +9,7 @@ import {
   projectRoomTimeline,
   firstRoomUnread,
 } from "../../../../packages/client-runtime/src/room-inbox.ts";
+import * as TestClock from "effect/testing/TestClock";
 import { expect, it } from "@effect/vitest";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { CLIENT_GUARDED_RPC_SCOPES } from "@t3tools/contracts/clientRpcPermissions";
@@ -42,6 +43,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -67,6 +69,10 @@ import {
   formatTurnCompleteSummary,
 } from "./RoomDeltaBuilder.ts";
 import * as RoomService from "./RoomService.ts";
+import * as BoardStore from "../taskboard/TaskboardStore.ts";
+import * as BoardService from "../taskboard/TaskboardService.ts";
+import { withRemoteWork } from "../taskboard/TaskboardPeerRelay.ts";
+import { TaskboardService } from "../taskboard/TaskboardService.ts";
 import { makeRoomStoreFromDatabase, RoomStore } from "./RoomStore.ts";
 import {
   appendRoomDeltaForProviderTurn,
@@ -89,6 +95,29 @@ const ENV_ID = EnvironmentId.make("env:local");
 const REPO_A = ProjectId.make("proj:repo-a");
 const REPO_B = ProjectId.make("proj:repo-b");
 
+it("keeps unresolved receipts across store recreation without evicting old attempts", () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "room-receipts-"));
+  const filename = NodePath.join(dir, "rooms.sqlite");
+  let db = new NodeSqlite.DatabaseSync(filename);
+  try {
+    const first = makeRoomStoreFromDatabase(db).ownerReceipts;
+    for (let i = 0; i < 514; i++)
+      expect(first.beginSubmission(String(i), "digest", "peer", "target")).toBe(true);
+    db.close();
+    db = new NodeSqlite.DatabaseSync(filename);
+    const next = makeRoomStoreFromDatabase(db).ownerReceipts;
+    expect(next.beginSubmission("0", "digest", "peer", "target")).toBe(false);
+    expect(next.pendingReceipts.get("0")).toMatchObject({
+      pairingId: "peer",
+      target: "target",
+      runId: null,
+    });
+  } finally {
+    db.close();
+    NodeFS.rmSync(dir, { recursive: true });
+  }
+});
+
 function makeTestStore() {
   const db = new NodeSqlite.DatabaseSync(":memory:");
   let seq = 0;
@@ -97,6 +126,416 @@ function makeTestStore() {
   });
   return { db, store };
 }
+
+it.effect(
+  "transfers a Director once, preserves active work across two transfers and routes late receipts",
+  () =>
+    Effect.gen(function* () {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "director-test-"));
+      yield* Effect.addFinalizer(() => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true })));
+      const path = NodePath.join(dir, "board.sqlite");
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(dir, "rooms.sqlite"));
+      yield* Effect.addFinalizer(() => Effect.sync(() => db.close()));
+      const store = makeRoomStoreFromDatabase(db, { taskboardDbPath: path });
+      const source = ThreadId.make("thread:original"),
+        next = ThreadId.make("thread:next"),
+        last = ThreadId.make("thread:last");
+      const child = {
+        id: "child:1",
+        origin: "app_owned",
+        threadId: source,
+        childThreadId: null,
+        taskboardTaskId: 1,
+        taskboardEnvironmentId: ENV_ID,
+        remoteChild: {
+          environmentId: "env:b",
+          threadId: "thread:b",
+          runId: "run:b",
+          label: "Linux",
+        },
+        status: "running",
+        result: null as string | null,
+        updatedAt: DateTime.makeUnsafe(NOW),
+      };
+      let pending = true;
+      let project = REPO_B;
+      const lookup = yield* Deferred.make<void>();
+      const proceed = yield* Deferred.make<void>();
+      let blockLookup = false;
+      const sent: ThreadId[] = [];
+      const records = (id: ThreadId) =>
+        Effect.succeed({
+          thread: {
+            id,
+            projectId: id === source ? REPO_A : project,
+            worktreePath: null,
+            deletedAt: null,
+            title: String(id),
+            lineage: { parentThreadId: null, rootThreadId: id, relationshipToParent: null },
+          },
+          runs: [],
+          providerThreads: [],
+          providerTurns: [],
+          turnItems: [],
+          runtimeRequests: pending && id === next ? [{ status: "pending" }] : [],
+          subagents: id === source ? [child] : [],
+        });
+      const events = yield* Queue.unbounded<unknown>();
+      // Wait for the durable observer checkpoint, including asynchronous SQLite reads.
+      const questionSeen = yield* Deferred.make<void>();
+      const resultSeen = yield* Deferred.make<void>();
+      const layer = RoomService.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(RoomStore, {
+              ...store,
+              setObserverSequence: (sequence) =>
+                store
+                  .setObserverSequence(sequence)
+                  .pipe(
+                    Effect.tap(() =>
+                      sequence === 3
+                        ? Deferred.succeed(questionSeen, undefined)
+                        : sequence === 5
+                          ? Deferred.succeed(resultSeen, undefined)
+                          : Effect.void,
+                    ),
+                  ),
+            }),
+            BoardService.layer.pipe(Layer.provide(BoardStore.layerFromPath(path))),
+            Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+              getEnvironmentId: Effect.succeed(ENV_ID),
+            } as never),
+            Layer.succeed(ThreadManagement.ThreadManagementService, {
+              getThreadRecords: records,
+              sendToThread: ({ threadId }: { threadId: ThreadId }) =>
+                Effect.sync(() => {
+                  sent.push(threadId);
+                  return { delivery: "started" };
+                }),
+            } as never),
+            Layer.succeed(ProjectService.ProjectService, {
+              getById: () =>
+                Effect.gen(function* () {
+                  if (blockLookup) {
+                    blockLookup = false;
+                    yield* Deferred.succeed(lookup, undefined);
+                    yield* Deferred.await(proceed);
+                  }
+                  return yield* Effect.succeedSome({
+                    id: REPO_A,
+                    title: "Host",
+                    workspaceRoot: dir,
+                  });
+                }),
+            } as never),
+            Layer.succeed(GitVcsDriver.GitVcsDriver, {} as never),
+            Layer.succeed(ThreadLaunchService, {} as never),
+            Layer.succeed(EventSink.EventSinkV2, {
+              latestSequence: () => Effect.succeed(1),
+              stream: () => Stream.fromQueue(events),
+            } as never),
+            Layer.succeed(SecureRandom.SecureRandom, {
+              uuidV4: () => Effect.succeed("director-test"),
+            } as never),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* RoomService.RoomService;
+        const board = yield* TaskboardService;
+        const { room } = yield* service.createRoom({
+          threadId: source,
+          title: "Home",
+          whiteboard: "goal",
+        });
+        for (const title of ["active", "closed", "foreign", "parked"]) {
+          const { task } = yield* board.create({ title });
+          yield* board.claim({
+            id: task.id,
+            threadId: source,
+            envId: title === "foreign" ? "env:b" : ENV_ID,
+          });
+        }
+        yield* board.close({ id: 2, summary: "finished" });
+        yield* board.park({ id: 4, reason: "blocked" });
+        const request = {
+          roomId: room.id,
+          seatId: room.leadSeatId,
+          takeover: {
+            expectedThreadId: source,
+            expectedDirectoryVersion: room.directoryVersion,
+            threadId: next,
+          },
+        };
+        expect((yield* Effect.flip(service.updateSeat(request))).code).toBe("policy_blocked");
+        project = REPO_A;
+        expect((yield* Effect.flip(service.updateSeat(request))).message).toContain("approvals");
+        pending = false;
+        db.exec(
+          "CREATE TRIGGER fail_transfer BEFORE INSERT ON project_room_director_history BEGIN SELECT RAISE(ABORT,'rollback'); END",
+        );
+        yield* Effect.flip(service.updateSeat(request));
+        expect((yield* board.get({ id: 1 })).task.currentThreadId).toBe(source);
+        expect((yield* store.getRoom(room.id))?.leadThreadId).toBe(source);
+        db.exec("DROP TRIGGER fail_transfer");
+        // A direct message can pass its first check, then wait for workspace lookup.
+        blockLookup = true;
+        const stale = yield* service
+          .sendSeat({ roomId: room.id, seatId: room.leadSeatId, text: "stale" })
+          .pipe(Effect.exit, Effect.forkChild);
+        yield* Deferred.await(lookup);
+        const moved = yield* service.updateSeat(request);
+        yield* Deferred.succeed(proceed, undefined);
+        expect(Exit.isFailure(yield* Fiber.join(stale))).toBe(true);
+        expect(sent).toEqual([]);
+        expect(moved.room).toMatchObject({
+          id: room.id,
+          leadThreadId: next,
+          whiteboard: "goal",
+          leadSeatId: room.leadSeatId,
+          directoryVersion: room.directoryVersion + 1,
+        });
+        expect(moved.seats[0]).toMatchObject({ threadId: next, contextGeneration: 2 });
+        expect(moved.entries.some((e) => e.visibility === "private" && e.text.includes("#1"))).toBe(
+          true,
+        );
+        expect((yield* Effect.flip(service.updateSeat(request))).code).toBe("conflict");
+        expect((yield* board.get({ id: 2 })).task.currentThreadId).toBe(source);
+        expect((yield* board.get({ id: 3 })).task.currentThreadId).toBe(source);
+        expect((yield* board.get({ id: 4 })).task).toMatchObject({
+          status: "parked",
+          currentThreadId: next,
+        });
+        const change = {
+          ...request,
+          takeover: {
+            expectedThreadId: next,
+            expectedDirectoryVersion: moved.room.directoryVersion,
+            threadId: last,
+          },
+        };
+        const final = yield* service.updateSeat(change);
+        expect(yield* service.directorWork(final.seats[0]!)).toContain("#1 doing 执行中");
+        expect(yield* store.directorSources(ENV_ID, last, 1)).toEqual([next, source]);
+        expect(yield* store.directorSources(ENV_ID, last, 3)).toEqual([]);
+        expect((yield* service.inheritedRemoteTask(ENV_ID, last, child.id as never))?.id).toBe(
+          "child:1",
+        );
+        expect(yield* service.inheritedRemoteTask(ENV_ID, next, child.id as never)).toBeNull();
+        const projected = withRemoteWork(
+          board,
+          { getThreadRecords: records } as never,
+          ENV_ID,
+          store,
+        );
+        expect((yield* projected.get({ id: 1 })).remoteWork).toHaveLength(1);
+        yield* service.startObserver();
+
+        const waiting = {
+          ...child,
+          remoteChild: {
+            ...child.remoteChild,
+            waitingForInput: true,
+            pendingRequests: [
+              { kind: "user_input", requestId: "one" },
+              { kind: "approval", requestId: "two" },
+              { kind: "approval", requestId: "three" },
+            ],
+          },
+        };
+        for (const sequence of [2, 3]) {
+          yield* Queue.offer(events, {
+            sequence,
+            event: { type: "subagent.updated", threadId: source, payload: waiting },
+          });
+        }
+        yield* Deferred.await(questionSeen);
+        const questions = db
+          .prepare(
+            "SELECT visibility,text FROM project_room_entries WHERE id LIKE 'director-question:%'",
+          )
+          .all();
+        expect(questions).toHaveLength(3);
+        expect(questions.filter((q) => String(q.text).includes("待审批"))).toHaveLength(2);
+        expect(questions[0]?.visibility).toBe("private");
+        expect(questions[0]?.text).toContain("child:1");
+        child.status = "completed";
+        child.result = "PRIVATE_RESULT";
+        for (const sequence of [4, 5])
+          yield* Queue.offer(events, {
+            sequence,
+            event: { type: "subagent.updated", threadId: source, payload: child },
+          });
+        yield* Deferred.await(resultSeen);
+        expect((yield* projected.get({ id: 1 })).remoteWork?.[0]?.summary).toBe("PRIVATE_RESULT");
+        const entries = db
+          .prepare("SELECT text FROM project_room_entries WHERE id LIKE 'director-result:%'")
+          .all();
+        expect(entries).toHaveLength(1);
+        expect(entries[0]?.text).not.toContain("PRIVATE_RESULT");
+        expect(yield* service.directorWork(final.seats[0]!)).toContain("待核验");
+        yield* board.claim({ id: 1, threadId: "elsewhere", envId: ENV_ID });
+        expect(yield* service.inheritedRemoteTask(ENV_ID, last, child.id as never)).toBeNull();
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped),
+);
+
+it.effect.each(["user_input", "approval", "legacy"] as const)(
+  "backfills a pending %s on takeover and deduplicates replays across two rounds",
+  (kind) =>
+    Effect.gen(function* () {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "director-legacy-q-"));
+      yield* Effect.addFinalizer(() => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true })));
+      const path = NodePath.join(dir, "board.sqlite");
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(dir, "rooms.sqlite"));
+      yield* Effect.addFinalizer(() => Effect.sync(() => db.close()));
+      const store = makeRoomStoreFromDatabase(db, { taskboardDbPath: path });
+      const source = ThreadId.make("thread:legacy-original");
+      const next = ThreadId.make("thread:legacy-next");
+      const baseChild = {
+        id: "child:legacy-1",
+        origin: "app_owned",
+        threadId: source,
+        childThreadId: null,
+        taskboardTaskId: 1,
+        taskboardEnvironmentId: ENV_ID,
+        remoteChild: {
+          environmentId: "env:b",
+          threadId: "thread:b",
+          runId: "run:b",
+          label: "Linux",
+          waitingForInput: true,
+          ...(kind === "legacy" ? {} : { pendingRequests: [{ kind, requestId: "first" }] }),
+        },
+        status: "waiting",
+        result: null as string | null,
+        updatedAt: DateTime.makeUnsafe("2026-12-30T10:01:00.000Z"),
+      };
+      const events = yield* Queue.unbounded<unknown>();
+      const round2Seen = yield* Deferred.make<void>();
+      const layer = RoomService.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(RoomStore, {
+              ...store,
+              setObserverSequence: (sequence) =>
+                store
+                  .setObserverSequence(sequence)
+                  .pipe(
+                    Effect.tap(() =>
+                      sequence === 5 ? Deferred.succeed(round2Seen, undefined) : Effect.void,
+                    ),
+                  ),
+            }),
+            BoardService.layer.pipe(Layer.provide(BoardStore.layerFromPath(path))),
+            Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+              getEnvironmentId: Effect.succeed(ENV_ID),
+            } as never),
+            Layer.succeed(ThreadManagement.ThreadManagementService, {
+              getThreadRecords: (id: ThreadId) =>
+                Effect.succeed({
+                  thread: {
+                    id,
+                    projectId: REPO_A,
+                    worktreePath: null,
+                    deletedAt: null,
+                    title: String(id),
+                    lineage: {
+                      parentThreadId: null,
+                      rootThreadId: id,
+                      relationshipToParent: null,
+                    },
+                  },
+                  runs: [],
+                  providerThreads: [],
+                  providerTurns: [],
+                  turnItems: [],
+                  runtimeRequests: [],
+                  subagents: id === source ? [baseChild] : [],
+                }),
+              sendToThread: () => Effect.succeed({ delivery: "started" }),
+            } as never),
+            Layer.succeed(ProjectService.ProjectService, {
+              getById: () =>
+                Effect.succeedSome({
+                  id: REPO_A,
+                  title: "Host",
+                  workspaceRoot: dir,
+                }),
+            } as never),
+            Layer.succeed(GitVcsDriver.GitVcsDriver, {} as never),
+            Layer.succeed(ThreadLaunchService, {} as never),
+            Layer.succeed(EventSink.EventSinkV2, {
+              latestSequence: () => Effect.succeed(1),
+              stream: () => Stream.fromQueue(events),
+            } as never),
+            Layer.succeed(SecureRandom.SecureRandom, {
+              uuidV4: () => Effect.succeed("director-legacy-test"),
+            } as never),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* RoomService.RoomService;
+        const board = yield* TaskboardService;
+        const { room } = yield* service.createRoom({
+          threadId: source,
+          title: "LegacyPeer",
+          whiteboard: "goal",
+        });
+        const { task } = yield* board.create({ title: "legacy-task" });
+        yield* board.claim({ id: task.id, threadId: source, envId: ENV_ID });
+        yield* service.updateSeat({
+          roomId: room.id,
+          seatId: room.leadSeatId,
+          takeover: {
+            expectedThreadId: source,
+            expectedDirectoryVersion: room.directoryVersion,
+            threadId: next,
+          },
+        });
+        const firstKey = kind === "legacy" ? "2026-12-30T10:01:00.000Z" : ":" + kind + ":first";
+        const secondKey = kind === "legacy" ? "2026-12-30T10:05:00.000Z" : ":" + kind + ":second";
+        const initial = db
+          .prepare("SELECT id FROM project_room_entries WHERE id LIKE 'director-question:%'")
+          .all();
+        expect(initial).toHaveLength(1);
+        expect(String(initial[0]?.id)).toContain(firstKey);
+        yield* service.startObserver();
+        const round1 = baseChild;
+        const round2 = {
+          ...baseChild,
+          remoteChild: {
+            ...baseChild.remoteChild,
+            ...(kind === "legacy" ? {} : { pendingRequests: [{ kind, requestId: "second" }] }),
+          },
+          updatedAt: DateTime.makeUnsafe("2026-12-30T10:05:00.000Z"),
+        };
+        for (const [sequence, payload] of [
+          [2, round1],
+          [3, round1],
+          [4, round2],
+          [5, round2],
+        ] as const) {
+          yield* Queue.offer(events, {
+            sequence,
+            event: { type: "subagent.updated", threadId: source, payload },
+          });
+        }
+        yield* Deferred.await(round2Seen);
+        const questions = db
+          .prepare(
+            "SELECT id, visibility, text FROM project_room_entries WHERE id LIKE 'director-question:%' ORDER BY id",
+          )
+          .all();
+        expect(questions).toHaveLength(2);
+        expect(String(questions[0]?.id)).toContain(firstKey);
+        expect(String(questions[1]?.id)).toContain(secondKey);
+        expect(questions.every((q) => q.visibility === "private")).toBe(true);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped),
+);
 
 it.effect("supports cross-repo seats and multiple distinct role handles in the same repo", () =>
   Effect.gen(function* () {
@@ -257,6 +696,36 @@ it.effect("keeps Owner read cursor independent from lead cursor on wake", () =>
       });
       expect(summary).not.toBeNull();
 
+      // Worker context is directed even for public posts. History remains readable.
+      const prepare = () =>
+        prepareRoomDeltaForProviderTurn({ roomStore: store, threadId: advisor.threadId });
+      const initial = yield* prepare();
+      if (initial) yield* initial.commit;
+      const post = (text: string, toHandles: string[]) =>
+        store.appendEntry({
+          roomId: room.id,
+          kind: "agent_post",
+          fromSeatId: lead.seatId,
+          fromHandle: lead.handle,
+          toHandles,
+          wokenHandles: [],
+          visibility: "room",
+          text,
+          now: NOW,
+        });
+      yield* post("check this patch", ["ReVieWer"]);
+      for (let i = 0; i < 100; i++) yield* post("other work " + i, ["writer"]);
+      const refused = yield* prepare();
+      expect(refused?.context).toContain("check this patch");
+      expect(refused?.context).not.toContain("other work");
+      const retry = yield* prepare();
+      expect(retry?.context).toEqual(refused?.context);
+      yield* retry!.commit;
+      yield* post("broadcast", []);
+      expect(yield* prepare()).toBeNull();
+      expect((yield* store.listEntries({ roomId: room.id, latest: true, limit: 1 }))[0]?.text).toBe(
+        "broadcast",
+      );
       // Owner reads the summary card first.
       const updatedRoom = yield* store.markOwnerRead({
         roomId: room.id,
@@ -690,6 +1159,53 @@ it.effect("enforces one active room per thread in DB and blocks conflicting rest
       );
       expect(Exit.isFailure(dupCreate)).toBe(true);
 
+      // A former Director remains reserved while its room can receive old results.
+      yield* store.transferDirector({
+        roomId: r1.room.id,
+        seatId: r1.lead.seatId,
+        environmentId: ENV_ID,
+        expectedThreadId: sharedThread,
+        expectedDirectoryVersion: r1.room.directoryVersion,
+        threadId: ThreadId.make("thread:new-lead"),
+        title: "Successor",
+        joinedEventSequence: 1,
+        now: NOW,
+      });
+      const former = {
+        handle: RoomHandle.make("former"),
+        name: "Former",
+        responsibility: "",
+        environmentId: ENV_ID,
+        threadId: sharedThread,
+        letCook: false,
+      };
+      expect(
+        (yield* Effect.flip(
+          store.createRoomWithLead({
+            projectId: REPO_A,
+            title: "Invalid",
+            whiteboard: "",
+            rules: "",
+            wakePolicy: "bench_only",
+            hopBudgetPerHumanTurn: 2,
+            leadSeat: former,
+            now: NOW,
+          }),
+        )).code,
+      ).toBe("conflict");
+      expect(
+        (yield* Effect.flip(
+          store.addSeat({
+            ...former,
+            roomId: r1.room.id,
+            role: "seat",
+            targetProjectId: REPO_A,
+            workspaceMode: "local",
+            lastSeenSeq: 0,
+            now: NOW,
+          }),
+        )).code,
+      ).toBe("conflict");
       // Archiving Room 1 frees the thread for Room 2.
       yield* store.updateRoom({ roomId: r1.room.id, archivedAt: NOW, now: NOW });
       const r2 = yield* store.createRoomWithLead({
@@ -859,16 +1375,33 @@ it.effect(
                 },
               } as never),
               Layer.succeed(ThreadManagement.ThreadManagementService, {
-                getThreadRecords: (id: ThreadId) =>
-                  Effect.succeed(
-                    threadRecords.get(id) ?? {
-                      thread: makeThread(id, "approval-required", "plan"),
-                      runs: [],
-                      providerThreads: [],
-                      turnItems: [],
-                      runtimeRequests: [],
-                    },
-                  ),
+                getThreadRecords: (
+                  id: ThreadId,
+                  fields: readonly string[],
+                  filter?: {
+                    turnItemRunIds?: readonly RunId[];
+                    turnItemStatuses?: readonly string[];
+                  },
+                ) => {
+                  const rec = threadRecords.get(id) ?? {
+                    thread: makeThread(id, "approval-required", "plan"),
+                    runs: [],
+                    providerThreads: [],
+                    turnItems: [],
+                    runtimeRequests: [],
+                  };
+                  if (!fields.includes("turnItems")) return Effect.succeed(rec);
+                  const { turnItemRunIds, turnItemStatuses } = filter ?? {};
+                  expect(turnItemRunIds ?? turnItemStatuses).toBeDefined();
+                  return Effect.succeed({
+                    ...rec,
+                    turnItems: rec.turnItems.filter(
+                      (item: { runId: RunId; status: string }) =>
+                        (!turnItemRunIds || turnItemRunIds.includes(item.runId)) &&
+                        (!turnItemStatuses || turnItemStatuses.includes(item.status)),
+                    ),
+                  });
+                },
                 getThreadShell: (id: ThreadId) =>
                   Effect.succeed(threadRecords.get(id)?.thread ?? null),
                 sendToThread: (input: any) =>
@@ -1009,6 +1542,30 @@ it.effect(
           // Clear background work and emit unblocking provider-thread.updated after join boundary.
           const advisorRecord = threadRecords.get(advisorThread)!;
           advisorRecord.providerThreads = [{ id: "pt:adv", pendingBackgroundTasks: [] }];
+          // The provider is clear, but an older run still owns a live subagent.
+          const earlier = {
+            id: "ti:earlier",
+            runId: RunId.make("run:older"),
+            type: "subagent",
+            status: "running",
+          };
+          advisorRecord.turnItems.push(earlier);
+          const pendingDone = yield* Deferred.make<void>();
+          const pendingSeq = (advisorAfter.joinedEventSequence ?? 0) + 4;
+          observerMilestone = { target: pendingSeq, done: pendingDone };
+          yield* PubSub.publish(eventPubSub, {
+            sequence: pendingSeq,
+            event: {
+              type: "run.updated",
+              threadId: advisorThread,
+              payload: { id: runBgId, ordinal: 1, status: "completed" },
+            },
+          });
+          yield* Deferred.await(pendingDone);
+          expect(
+            (yield* store.listEntries({ roomId })).some((e) => e.kind === "turn_summary"),
+          ).toBe(false);
+          earlier.status = "completed";
           const unblockSeq = (advisorAfter.joinedEventSequence ?? 0) + 5;
           const unblockDone = yield* Deferred.make<void>();
           observerMilestone = { target: unblockSeq, done: unblockDone };
@@ -1482,7 +2039,7 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           }),
       } as never);
       const acceptedRemoteIds = new Set<string>();
-      let failOwnerSend = false;
+
       let failRemoteBind = false;
       let failRemoteRead = false;
       let failRemoteInterrupt = false;
@@ -1667,13 +2224,16 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
                 contextUsage: remoteContextUsage,
                 completedRuns: remoteCompletedRuns,
                 trackedRun:
-                  input.arguments.trackedRunId !== undefined
-                    ? {
-                        runId: input.arguments.trackedRunId,
-                        status: remoteTrackedStatus,
-                        providerThreadId: "pt:b2",
-                      }
-                    : null,
+                  acceptedUploads.has(input.arguments.clientRequestId) ||
+                  acceptedRemoteIds.has(input.arguments.clientRequestId)
+                    ? { runId: "run:confirmed", status: "queued", providerThreadId: "pt:b2" }
+                    : input.arguments.trackedRunId !== undefined
+                      ? {
+                          runId: input.arguments.trackedRunId,
+                          status: remoteTrackedStatus,
+                          providerThreadId: "pt:b2",
+                        }
+                      : null,
               };
             }
             if (input.tool === "t3_attachment_prepare_upload")
@@ -1718,11 +2278,7 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
                   });
                 }
               }
-              if (failOwnerSend)
-                return yield* new ProjectRoomError({
-                  code: "orchestration_error",
-                  message: "offline",
-                });
+
               return {
                 threadId: input.arguments.threadId,
                 messageId: "msg:b",
@@ -1752,6 +2308,22 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
             Layer.succeed(HttpClient.HttpClient, http),
             Layer.succeed(ServerConfig.ServerConfig, { attachmentsDir } as never),
             Layer.succeed(RoomStore, hostA.store),
+            Layer.succeed(TaskboardService, {
+              subscribe: () =>
+                Stream.succeed({
+                  tasks: [96, 97, 98].map((id) => ({
+                    id,
+                    currentThreadId: LEAD_A,
+                    updatedAt: "",
+                    status: "doing",
+                  })),
+                }),
+              get: ({ id }: { id: number }) =>
+                Effect.succeed({
+                  task: { id, currentThreadId: LEAD_A, status: "doing" },
+                  events: [{ kind: "claim", threadId: LEAD_A, envId: id === 97 ? ENV_B : ENV_A }],
+                }),
+            } as never),
             Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
               getEnvironmentId: Effect.succeed(ENV_A),
             } as never),
@@ -1894,6 +2466,14 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         const foundB = yield* hostA.store.findActiveSeatByThread(SHARED_THREAD_ID, ENV_B);
         expect(foundA?.room.id).toBe(otherRoom.room.id);
         expect(foundB?.room.id).toBe(roomId);
+        const sharedPost = { roomId, callerThreadId: SHARED_THREAD_ID, text: "device scoped" };
+        expect(
+          Exit.isFailure(
+            yield* Effect.exit(service.agentPost({ ...sharedPost, callerEnvironmentId: ENV_A })),
+          ),
+        ).toBe(true);
+        const remotePost = yield* service.agentPost({ ...sharedPost, callerEnvironmentId: ENV_B });
+        expect(remotePost.entry.fromSeatId).toBe(seatB.seatId);
 
         // P1-2: Remote approvals, multi-run completion backfill & watermark persist BEFORE snapshot returns.
         const futureRunAt1 = "2099-01-01T00:00:01.000Z";
@@ -1951,6 +2531,43 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           peerSendsBefore + 2,
         );
 
+        const assignment = { taskboardTaskId: 96, acceptance: "attach verification" };
+        const send = {
+          roomId,
+          callerThreadId: LEAD_A,
+          targetHandle: "remote-b",
+          text: "verify build",
+          assignment,
+        };
+        const beforeBrief = peerCalls.filter((c) => c.tool === "t3_thread_send").length;
+        for (const invalid of [
+          { ...send, visibility: "room" as const },
+          { ...send, assignment: { ...assignment, taskboardTaskId: 97 } },
+          {
+            ...send,
+            callerThreadId: SHARED_THREAD_ID,
+            callerEnvironmentId: ENV_B,
+            targetHandle: "lead",
+          },
+        ])
+          expect((yield* Effect.flip(service.agentSendSeat(invalid))).code).toBe("policy_blocked");
+        expect(
+          (yield* Effect.flip(
+            service.agentSendSeat({
+              ...send,
+              assignment: { ...assignment, taskboardRevision: 999 },
+            }),
+          )).code,
+        ).toBe("conflict");
+        const assigned = yield* service.agentSendSeat(send);
+        expect(assigned.targetEnvironmentId).toBe(ENV_B);
+        expect(assigned.entry.visibility).toBe("private");
+        expect(assigned.entry.injectToDelta).toBe(false);
+        const assignmentSends = peerCalls.filter((c) => c.tool === "t3_thread_send");
+        expect(assignmentSends).toHaveLength(beforeBrief + 1);
+        expect(assignmentSends.at(-1)?.arguments.message).toBe(assigned.entry.text);
+        expect(assigned.entry.text).toContain("#96");
+        expect(assigned.entry.text).toContain("attach verification");
         const attachments = (["image", "file"] as const).map((type) => {
           const id = createPendingAttachmentId();
           NodeFS.writeFileSync(
@@ -2038,7 +2655,6 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         const sends = peerCalls.filter((c) => c.tool === "t3_thread_send_attachments");
         expect(sends.map((c) => [c.arguments.mode, c.arguments.clientRequestId])).toEqual([
           ["queue", "files"],
-          ["queue", "files"],
         ]);
         expect(sentLocal.length).toBe(localBefore);
         const deniedId = createPendingAttachmentId();
@@ -2112,10 +2728,10 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           toHandles: ["lead", "remote-b"],
           clientRequestId: "retry-1",
         };
-        failOwnerSend = true;
+        remoteOnline = false;
         const partial = yield* service.postUserMessage(post);
         expect(partial.skippedHandles).toEqual(["remote-b"]);
-        failOwnerSend = false;
+        remoteOnline = true;
         for (const change of [
           { toHandles: ["lead"] },
           { text: "changed" },
@@ -2147,7 +2763,14 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         };
         const timeout = yield* service.postUserMessage(lost);
         expect(timeout.skippedHandles).toEqual(["remote-b"]);
+        expect(timeout.unconfirmedHandles).toEqual(["remote-b"]);
+        failRemoteRead = true;
+        expect((yield* service.postUserMessage(lost)).skippedHandles).toEqual(["remote-b"]);
+        failRemoteRead = false;
         const confirmed = yield* service.postUserMessage(lost);
+        expect(
+          peerCalls.filter((c) => c.tool === "t3_thread_send" && c.arguments.message === lost.text),
+        ).toHaveLength(1);
         expect(confirmed.entry.id).toBe(timeout.entry.id);
         expect(confirmed.wokenHandles).toEqual(["remote-b"]);
         expect([...acceptedRemoteIds]).toEqual([`room_post:${timeout.entry.id}:${seatB.seatId}`]);
@@ -2220,6 +2843,13 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         localSendDelivery = "queued";
         localSendEnteredDeferred = yield* Deferred.make<void>();
         blockLocalSendDeferred = yield* Deferred.make<void>();
+        threadRecords.get(LEAD_A)!.subagents = [96, 98].map((id) => ({
+          taskboardTaskId: id,
+          taskboardEnvironmentId: ENV_A,
+          remoteChild: { waitingForInput: id === 96 },
+          status: id === 96 ? "running" : "completed",
+          result: id === 96 ? null : "WORKER_PRIVATE_OUTPUT",
+        }));
         const localSentBeforeHandoff = sentLocal.length;
         const h1Fiber = yield* Effect.forkChild(
           service.handoffSeat({ roomId, seatId: leadSeat.seatId, note: "one" }),
@@ -2231,6 +2861,12 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         yield* Deferred.succeed(blockLocalSendDeferred, undefined);
         const h1 = yield* Fiber.await(h1Fiber);
         expect(sentLocal.length - localSentBeforeHandoff).toBe(1);
+        const brief = sentLocal.at(-1)!.text;
+        expect(brief).toContain("#96 doing 待答复");
+        expect(brief).toContain("#98 doing 有回执");
+        expect(brief).not.toContain("#97");
+        expect(brief).not.toContain("WORKER_PRIVATE_OUTPUT");
+        expect(Buffer.byteLength(brief)).toBeLessThanOrEqual(ROOM_HANDOFF_CAPSULE_MAX_CHARS);
         const okCount = [h1, h2].filter(Exit.isSuccess).length;
         const failCount = [h1, h2].filter(Exit.isFailure).length;
         expect(okCount).toBe(1);
@@ -2665,6 +3301,18 @@ it.effect(
             clientRequestId: "room_handoff:unknown:g1",
           });
 
+          // Only directed messages are injected. Preserve a real, relevant delta to
+          // distinguish the earlier message from the clean handoff itself.
+          yield* store.appendEntry({
+            roomId,
+            kind: "agent_post",
+            fromHandle: "someone",
+            toHandles: [seatA.handle],
+            wokenHandles: [],
+            visibility: "room",
+            text: "check the assigned patch",
+            now: NOW,
+          });
           // Scenario 2: `clean` mode contains ZERO whiteboard, ZERO recentEntries, ZERO `<t3_room_delta>`.
           // Also verifies P0-1/P0-4: `started` stays in-flight (does NOT commit G2 early), and clean
           // isolation is strictly bound to the clean messageId/runId (earlier queued messages NEVER steal it!).
@@ -2692,7 +3340,10 @@ it.effect(
             threadId: seatA.threadId,
             messageId: "msg:earlier-queued" as any,
           });
-          expect(earlierMessageDelta).not.toBeNull();
+          expect(earlierMessageDelta?.context).toContain("check the assigned patch");
+          expect(earlierMessageDelta?.context).not.toContain(
+            "NOISY_HISTORICAL_CHAT_ENTRY_SHOULD_NOT_LEAK",
+          );
           // The clean message itself strictly suppresses `<t3_room_delta>` even on retry!
           const deltaOnCleanTurn = yield* prepareRoomDeltaForProviderTurn({
             roomStore: store,
@@ -3576,6 +4227,7 @@ it.effect(
               ),
             ),
       };
+      let sweepReads = 0;
       const eventPubSub = yield* PubSub.unbounded<any>();
       const threadRecords = new Map<ThreadId, any>();
       const sentCalls: Array<{
@@ -3697,12 +4349,14 @@ it.effect(
                 ),
             } as never),
             Layer.succeed(ThreadManagement.ThreadManagementService, {
-              getThreadRecords: (id: ThreadId) =>
-                threadRecords.has(id)
+              getThreadRecords: (id: ThreadId, fields: readonly string[]) => {
+                if (id === writerAThread && fields.includes("turnItems")) sweepReads++;
+                return threadRecords.has(id)
                   ? Effect.succeed(threadRecords.get(id))
                   : Effect.fail(
                       new ProjectRoomError({ code: "not_found", message: `Missing ${id}` }),
-                    ),
+                    );
+              },
               getThreadShell: (id: ThreadId) =>
                 Effect.succeed(threadRecords.get(id)?.thread ?? null),
               sendToThread: (input: any) =>
@@ -4048,6 +4702,33 @@ it.effect(
             failure: { message: "生成失败：超时" },
           });
           const beforeFallbackCount = sentCalls.filter((c) => c.threadId === leadThread).length;
+          // A terminal run can wait many sweeps for its room's next human budget.
+          const beforeBlock = (yield* store.getRoom(roomId))!;
+          yield* store.updateRoom({
+            roomId,
+            hopsUsedSinceHuman: beforeBlock.hopBudgetPerHumanTurn,
+            now: NOW,
+          });
+          yield* TestClock.adjust("10 seconds");
+          const blocked = (yield* store.getRoom(roomId))!;
+          expect(blocked.lastBlockReason).toBe("fallback_hop_budget:24");
+          const blockedReads = sweepReads;
+          yield* TestClock.adjust("60 seconds");
+          expect(sweepReads).toBe(blockedReads);
+          expect((yield* store.getRoom(roomId))!.updatedAt).toBe(blocked.updatedAt);
+          expect(sentCalls.filter((c) => c.threadId === leadThread)).toHaveLength(
+            beforeFallbackCount,
+          );
+          yield* store.updateRoom({
+            roomId,
+            hopsUsedSinceHuman: beforeBlock.hopsUsedSinceHuman,
+            now: NOW,
+          });
+          yield* TestClock.adjust("10 seconds");
+          expect(sentCalls.filter((c) => c.threadId === leadThread)).toHaveLength(
+            beforeFallbackCount + 1,
+          );
+
           const fallbackDone = yield* Deferred.make<void>();
           observerMilestone = { target: 11, done: fallbackDone };
           yield* PubSub.publish(eventPubSub, {

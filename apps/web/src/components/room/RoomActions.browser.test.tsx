@@ -1,3 +1,7 @@
+import { RegistryContext } from "@effect/atom-react";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+
+import { taskboardEnvironment } from "~/taskboard/taskboardAtoms";
 import { saveRoomSend, useComposerDraftStore } from "~/composerDraftStore";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -15,9 +19,13 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { ToastProvider } from "~/components/ui/toast";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { roomsEnvironment } from "../../state/rooms";
-import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { RoomGroupChatView } from "./RoomGroupChatView";
 import { RoomHeaderButton } from "./RoomHeaderButton";
@@ -128,6 +136,78 @@ it("hands a seat off, starts it clean or removes it only after one Enter-confirm
   await userEvent.click(page.getByRole("menuitem", { name: "Edit handoff card" }));
   await expect.element(page.getByRole("heading", { name: /handoff card/i })).toBeVisible();
   expect(handoff).toHaveBeenCalledOnce();
+});
+
+it("confirms the selected Director with the observed room version and leaves workers alone", async () => {
+  const detail = snapshot("room:director");
+  const successor = ThreadId.make("thread:successor");
+  const shell = {
+    environmentId,
+    id: successor,
+    title: "Next",
+    projectId: detail.room.projectId,
+    lineage: { parentThreadId: null },
+  };
+  const registry = AtomRegistry.make({
+    initialValues: [
+      [
+        environmentThreadShells.visibleThreadShellsAtom,
+        [
+          shell,
+          { ...shell, id: apiThreadId, title: "Occupied" },
+          { ...shell, projectId: "foreign", id: "foreign", title: "Other project" },
+        ] as never,
+      ],
+    ],
+  });
+  const release = registry.mount(environmentThreadShells.visibleThreadShellsAtom);
+  using _visible = { [Symbol.dispose]: release };
+  using _board = vi.spyOn(taskboardEnvironment, "snapshot").mockReturnValue(
+    Atom.make(
+      AsyncResult.success({
+        tasks: [{ id: 17, currentThreadId: leadThreadId, title: "Proof", status: "doing" }],
+      }),
+    ) as never,
+  );
+  using update = vi
+    .spyOn(roomsEnvironment.updateSeat, "run")
+    .mockReturnValue(succeed({ ...detail, room: { ...detail.room, leadThreadId: successor } }));
+  const close = vi.fn();
+  await using _screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <ToastProvider timeout={0}>
+        <RoomSettingsDialog
+          open
+          onOpenChange={close}
+          environmentId={environmentId}
+          detail={{ ...detail, room: { ...detail.room, directoryVersion: 6 } }}
+        />
+      </ToastProvider>
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(page.getByRole("button", { name: "Change Director" }));
+  await expect.element(page.getByText(/#17 Proof/)).toBeVisible();
+  const confirm = page.getByRole("button", { name: "Confirm transfer" });
+  await expect.element(confirm).toBeDisabled();
+  await userEvent.click(page.getByRole("combobox", { name: "New Director" }));
+  expect(page.getByRole("option").elements()).toHaveLength(1);
+  await userEvent.click(page.getByRole("option", { name: /Next/ }));
+  expect(update).not.toHaveBeenCalled();
+  await userEvent.click(confirm);
+  await expect.poll(() => update.mock.calls.length).toBe(1);
+  expect(update.mock.calls[0]![1]).toEqual({
+    environmentId,
+    input: {
+      roomId: detail.room.id,
+      seatId: detail.room.leadSeatId,
+      takeover: {
+        expectedThreadId: leadThreadId,
+        expectedDirectoryVersion: 6,
+        threadId: successor,
+      },
+    },
+  });
+  expect(close).toHaveBeenCalledWith(false);
 });
 
 it("keeps room settings to configuration, drawn with the app's own controls", async () => {
@@ -545,4 +625,146 @@ it("does not carry the group chat's recipient into the lead's own thread view", 
   }
   await using _screen = await render(<Composer roomId={room} groupChat={false} />);
   await expect.element(page.getByTestId("room-recipient-switcher")).toHaveTextContent("lead");
+});
+
+it("opens the host board task for a running peer and keeps ten completed turns folded", async () => {
+  const peer = EnvironmentId.make("env:linux");
+  using _room = subscribeTo(
+    snapshot("room:focus", {
+      seats: [
+        seat("lead"),
+        seat("api", {
+          state: "working",
+          environmentId: peer,
+          environmentLabel: "Linux",
+          isRemote: true,
+        }),
+      ],
+      entries: Array.from({ length: 10 }, (_, i) => ({
+        id: "entry:" + i,
+        seq: i + 1,
+        kind: "turn_summary",
+        visibility: "room",
+        fromSeatId: "seat:api",
+        fromHandle: "api",
+        toHandles: [],
+        text: "Delivery " + i,
+        sourceThreadId: apiThreadId,
+        sourceEnvironmentId: peer,
+        sourceRunId: "run:" + i,
+        runStatus: "completed",
+        createdAt: "2026-12-23T01:00:00Z",
+      })) as never,
+    }),
+  );
+  const registry = AtomRegistry.make();
+  const tasks = [
+    {
+      id: 96,
+      title: "Check alpha",
+      currentThreadId: apiThreadId,
+      status: "doing",
+      nextStep: "Send for review",
+    },
+    { id: 97, title: "Wrong project", currentThreadId: "other", status: "doing" },
+  ];
+  const board = Atom.make(AsyncResult.success({ tasks }));
+  using _board = vi.spyOn(taskboardEnvironment, "snapshot").mockReturnValue(board as never);
+  using read = vi.spyOn(roomsEnvironment.markOwnerRead, "run").mockReturnValue(succeed());
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <div style={{ width: 285 }}>
+        <RoomInboxCard environmentId={environmentId} threadId={leadThreadId} />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+  const task = screen.getByRole("button", { name: /#96.*Check alpha/ });
+  await expect.element(task).toBeVisible();
+  await expect.element(screen.getByText(/Send for review/)).toBeVisible();
+  await expect.element(screen.getByText(/Wrong project/)).not.toBeInTheDocument();
+  await expect.element(screen.getByText(/Delivery 9/)).not.toBeInTheDocument();
+  const panel = screen.getByRole("region", { name: "Project room inbox" }).element();
+  expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
+
+  await userEvent.click(task);
+  expect(navigate).toHaveBeenCalledWith(
+    expect.objectContaining({ to: "/board", search: { env: environmentId, taskId: 96 } }),
+  );
+  await userEvent.click(screen.getByRole("button", { name: /Recent activity/ }));
+  await expect.element(screen.getByText("Delivery 9")).toBeVisible();
+  expect(screen.getByText(/Delivery /).elements()).toHaveLength(10);
+  expect(read).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Mark room summaries read" }));
+  await expect.poll(() => read.mock.calls.length).toBe(1);
+  expect(read.mock.calls[0]![1].input.seq).toBe(10);
+  await act(() =>
+    registry.set(
+      board,
+      AsyncResult.success({ tasks: tasks.map((t) => ({ ...t, status: "done" })) }),
+    ),
+  );
+  await expect.element(task).not.toBeInTheDocument();
+  await expect.element(screen.getByText(/Send for review/)).not.toBeInTheDocument();
+});
+
+it("uses a running step only for its reporting turn outside a room", async () => {
+  using _room = subscribeTo(null);
+  using shell = vi
+    .spyOn(environmentThreadShells, "quietThreadShellAtom")
+    .mockReturnValue(Atom.make({ runtime: { activeRunId: "run:2" } }) as never);
+  using _outline = vi.spyOn(environmentThreadDetails, "threadOutlineAtom").mockReturnValue(
+    Atom.make({
+      projection: {
+        runs: [{ id: "run:2", ordinal: 2, status: "running" }],
+        subagents: [
+          {
+            taskboardTaskId: 96,
+            taskboardEnvironmentId: environmentId,
+            remoteChild: { label: "Linux", waitingForInput: true },
+            status: "running",
+            result: null,
+            progress: "Verify alpha",
+          },
+          {
+            taskboardTaskId: 96,
+            taskboardEnvironmentId: "other",
+            remoteChild: { label: "Other" },
+            status: "running",
+            result: null,
+            progress: "Wrong board",
+          },
+        ],
+        plans: [
+          {
+            kind: "todo_list",
+            runId: "run:1",
+            reportedByRunId: "run:2",
+            status: "active",
+            steps: [
+              { text: "Prepare", status: "completed" },
+              { text: "Inspect frames", status: "running" },
+            ],
+          },
+        ],
+      },
+    }) as never,
+  );
+  const view = () => (
+    <RoomInboxCard
+      environmentId={environmentId}
+      threadId={leadThreadId}
+      sessionTasks={
+        [{ id: 96, title: "Check PNG", status: "doing", currentThreadId: leadThreadId }] as never
+      }
+    />
+  );
+  await using screen = await render(view());
+  await expect.element(screen.getByText("2/2")).toBeVisible();
+  await expect.element(screen.getByText(/Linux.*Waiting for input.*Verify alpha/)).toBeVisible();
+  await expect.element(screen.getByText(/Wrong board/)).not.toBeInTheDocument();
+  await expect.element(screen.getByText(/Inspect frames/)).toBeVisible();
+  shell.mockReturnValue(Atom.make({ runtime: { activeRunId: "run:3" } }) as never);
+  await screen.rerender(view());
+  await expect.element(screen.getByText(/Inspect frames/)).not.toBeInTheDocument();
 });

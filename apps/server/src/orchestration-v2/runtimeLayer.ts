@@ -238,6 +238,7 @@ const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
 );
 
 const layerOrchestratorProvided = Orchestrator.layer.pipe(
+  Layer.provideMerge(RoomStore.layer),
   Layer.provide(
     Layer.mergeAll(
       BackgroundCompactionService.layer,
@@ -337,6 +338,7 @@ const layerRoomServiceProvided = RoomService.layer.pipe(
       layerCommandReceiptStoreProvided,
       layerThreadManagementProvided,
       layerThreadLaunchProvided,
+      Taskboard.layerLive,
       PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer)),
     ).pipe(Layer.provideMerge(Layer.merge(layerProjectService, GitVcsDriver.layer))),
   ),

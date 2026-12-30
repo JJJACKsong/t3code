@@ -4,6 +4,7 @@ import {
   type RoomLinkCard,
   type RoomTimelineItem,
 } from "@t3tools/client-runtime/room-inbox";
+import { taskCompositeKey } from "@t3tools/client-runtime/taskboard";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomSeatView } from "@t3tools/contracts/room";
 import { useGT } from "gt-react-native";
@@ -82,11 +83,14 @@ function Said(
       ))}
       {cards.length > 0 ? (
         <SheetList
-          rows={cards.map(({ target, label, title, status }) => ({
-            key: "taskId" in target ? String(target.taskId) : "pr",
+          rows={cards.map(({ target, label, title, status, environmentLabel }) => ({
+            key:
+              "taskId" in target
+                ? taskCompositeKey(target.environmentId, target.taskId)
+                : `${target.environmentId}:${target.repository}:${target.number}`,
             icon: "taskId" in target ? "square.grid.2x2" : PullRequestGlyph.pullRequest,
             title,
-            detail: `${label} · ${status}`,
+            detail: [label, environmentLabel, status].filter(Boolean).join(" · "),
             opens: true,
             onPress: () => {
               if ("taskId" in target) navigation.navigate("Taskboard", target);

@@ -7,6 +7,7 @@ import {
   ProjectId,
   type EnvironmentId,
   type RunId,
+  type NodeId,
   type ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
@@ -78,6 +79,7 @@ import {
 import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
+  type OrchestrationV2Subagent,
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2StoredEvent,
@@ -138,7 +140,8 @@ import {
   linkAttachmentFailure,
   localAttachmentFailure,
 } from "./RoomAttachmentFailure.ts";
-import { makeRoomOwnerReceipts } from "./RoomOwnerReceipts.ts";
+
+import * as Taskboard from "../taskboard/TaskboardService.ts";
 import * as RoomStore from "./RoomStore.ts";
 import { makeOptionalRoomWorkflowBridge } from "./RoomWorkflowBridge.ts";
 import { sharedLocalWriteLockArbitrator } from "./RoomWriteLock.ts";
@@ -326,14 +329,15 @@ function deriveSeatContextWatermark(input: {
   };
 }
 
+const liveRunStatuses = ["preparing", "queued", "starting", "running", "waiting"] as const;
+const seatStatusFilter = {
+  runStatuses: liveRunStatuses,
+  includeLatestRun: true,
+  runtimeRequestStatuses: ["pending"],
+} as const;
+
 function isRunLive(run: Pick<OrchestrationV2Run, "status">): boolean {
-  return (
-    run.status === "preparing" ||
-    run.status === "queued" ||
-    run.status === "starting" ||
-    run.status === "running" ||
-    run.status === "waiting"
-  );
+  return liveRunStatuses.some((status) => status === run.status);
 }
 
 const DEFAULT_ROOM_RULES =
@@ -355,6 +359,7 @@ const requestTitle = (request: OrchestrationV2RuntimeRequest): string => {
 export interface AgentRoomPostInput {
   readonly roomId: RoomId;
   readonly callerThreadId: ThreadId;
+  readonly callerEnvironmentId?: EnvironmentId;
   readonly text: string;
   readonly toHandles?: ReadonlyArray<string> | undefined;
   readonly visibility?: RoomVisibility | undefined;
@@ -373,6 +378,7 @@ export interface AgentRoomPostResult {
 export interface AgentRoomFeedLeadInput {
   readonly roomId: RoomId;
   readonly callerThreadId: ThreadId;
+  readonly callerEnvironmentId?: EnvironmentId;
   readonly summary: string;
   readonly mode: RoomFeedLeadMode;
   readonly pinToWhiteboard?: boolean | undefined;
@@ -383,7 +389,15 @@ export interface AgentRoomFeedLeadInput {
 export interface AgentRoomSendSeatInput {
   readonly roomId: RoomId;
   readonly callerThreadId: ThreadId;
+  readonly callerEnvironmentId?: EnvironmentId;
   readonly targetHandle: string;
+  readonly assignment?:
+    | {
+        readonly taskboardTaskId: number;
+        readonly taskboardRevision?: number | undefined;
+        readonly acceptance: string;
+      }
+    | undefined;
   readonly text: string;
   readonly visibility?: RoomVisibility | undefined;
   readonly deliveryMode?: "queue" | "auto" | undefined;
@@ -410,11 +424,18 @@ export interface RoomScheduledRunResult {
 export interface AgentRoomSendSeatResult {
   readonly entry: ProjectRoomEntry;
   readonly targetHandle: string;
+  readonly targetEnvironmentId: EnvironmentId;
   readonly targetThreadId: ThreadId;
   readonly woken: boolean;
 }
 
 export interface RoomServiceShape {
+  readonly inheritedRemoteTask: (
+    env: EnvironmentId,
+    current: ThreadId,
+    id: NodeId,
+  ) => Effect.Effect<OrchestrationV2Subagent | null, ProjectRoomError>;
+  readonly directorWork: (seat: ProjectRoomSeat) => Effect.Effect<string>;
   readonly listRooms: (
     input: ProjectRoomListInput,
   ) => Effect.Effect<ProjectRoomListResult, ProjectRoomError>;
@@ -532,10 +553,137 @@ export const layer: Layer.Layer<
     const random = yield* SecureRandom.SecureRandom;
     const serviceScope = yield* Effect.scope;
     const localEnvironmentId = yield* envIdentity.getEnvironmentId;
+    const taskboard = yield* Effect.serviceOption(Taskboard.TaskboardService);
+    const claimedCard = Effect.fn("RoomService.claimedCard")(function* (
+      seat: ProjectRoomSeat,
+      id: number,
+    ) {
+      if (
+        seat.role !== "lead" ||
+        seat.environmentId !== localEnvironmentId ||
+        Option.isNone(taskboard)
+      )
+        return null;
+      const detail = yield* taskboard.value.get({ id }).pipe(Effect.orElseSucceed(() => null));
+      if (!detail || detail.task.currentThreadId !== seat.threadId || detail.task.status === "done")
+        return null;
+      const claim = detail.events.findLast((e) => e.kind === "claim" || e.kind === "handoff");
+      return claim?.envId === localEnvironmentId && claim.threadId === seat.threadId
+        ? { ...detail.task, revision: detail.revision }
+        : null;
+    });
+    // Keep the original parent for the follower and cancellation record. Never grant access
+    // to a predecessor's unrelated children or a card that has since been claimed elsewhere.
+    const inheritedRemoteTask: RoomServiceShape["inheritedRemoteTask"] = Effect.fn(
+      "RoomService.inheritedRemoteTask",
+    )(function* (env, current, id) {
+      if (env !== localEnvironmentId) return null;
+      const found = yield* store.findActiveSeatByThread(current, env);
+      if (!found || found.seat.role !== "lead") return null;
+      for (const parent of yield* store.directorSources(env, current)) {
+        const records = yield* threads
+          .getThreadRecords(parent, ["subagents"], { subagentIds: [id] })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (!records || records.thread.deletedAt !== null) continue;
+        const task = records.subagents.find(
+          (child) =>
+            child.id === id &&
+            child.origin === "app_owned" &&
+            child.threadId === parent &&
+            child.childThreadId === null &&
+            child.remoteChild &&
+            child.taskboardEnvironmentId === env,
+        );
+        if (!task || task.taskboardTaskId === undefined) continue;
+        if (!(yield* claimedCard(found.seat, task.taskboardTaskId))) return null;
+        return (yield* store.directorSources(env, current, task.taskboardTaskId)).includes(parent)
+          ? task
+          : null;
+      }
+      return null;
+    });
+    // Only enrich the lead's private prompt or its explicit brief. Reuse the board's
+    // live snapshot and bounded per-card projection, never peer calls or result bodies.
+    const directorWork = Effect.fn("RoomService.directorWork")(function* (seat: ProjectRoomSeat) {
+      if (
+        seat.role !== "lead" ||
+        seat.environmentId !== localEnvironmentId ||
+        Option.isNone(taskboard)
+      )
+        return "";
+      const board = taskboard.value;
+      const current = yield* Stream.runHead(board.subscribe());
+      if (Option.isNone(current)) return "";
+      const owned = (task: { currentThreadId: string; status: string }) =>
+        task.currentThreadId === seat.threadId && task.status !== "done";
+      const cards = current.value.tasks
+        .filter(owned)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      const lines: string[] = [];
+      for (const card of cards.slice(0, 5)) {
+        const claimed = yield* claimedCard(seat, card.id);
+        if (!claimed) continue;
+        const sources = yield* store
+          .directorSources(localEnvironmentId, seat.threadId, card.id)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (!sources) {
+          lines.push("#" + card.id + " 远端状态待核对");
+          continue;
+        }
+        const records = yield* Effect.forEach([seat.threadId, ...sources], (parent) =>
+          threads
+            .getThreadRecords(parent, ["subagents"], {
+              remoteBoardBinding: { taskId: card.id, environmentId: localEnvironmentId },
+            })
+            .pipe(Effect.orElseSucceed(() => null)),
+        );
+        const work = records
+          .flatMap((record) => record?.subagents ?? [])
+          .filter(
+            (child) =>
+              child.remoteChild &&
+              child.taskboardTaskId === card.id &&
+              child.taskboardEnvironmentId === localEnvironmentId,
+          );
+        const live = work?.filter((child) => child.result === null) ?? [];
+        const state =
+          !live.length && records.some((record) => !record)
+            ? "远端状态待核对"
+            : live.some((child) =>
+                  child.remoteChild?.pendingRequests?.some(
+                    (request) => request.kind === "approval",
+                  ),
+                )
+              ? "待审批"
+              : live.some((child) => child.remoteChild?.waitingForInput)
+                ? "待答复"
+                : live.length
+                  ? "执行中"
+                  : work[0]?.status === "completed"
+                    ? "有回执，待核验"
+                    : work[0]
+                      ? work[0].status
+                      : "";
+        const refs = sources.length
+          ? (live.length ? live : work)
+              .slice(0, 3)
+              .map((child) => child.id)
+              .join(",")
+          : "";
+        lines.push(
+          `#${card.id} ${claimed.status} ${state}${refs ? " task_status: " + refs : ""}`.trim(),
+        );
+      }
+      if (cards.length > 5) lines.push("更多任务见 taskboard_list");
+      return lines.length
+        ? "本线程看板快照（先用 taskboard_show 核对，勿重复派发） " + lines.join("；")
+        : "";
+    });
     const writeLocks = sharedLocalWriteLockArbitrator;
     const writeLockSemaphore = yield* Semaphore.make(1);
 
     interface PendingWriteLockPayload {
+      readonly directorThreadId?: ThreadId | undefined;
       readonly seat: ProjectRoomSeat;
       readonly text: string;
       readonly mode: "auto" | "queue";
@@ -598,6 +746,10 @@ export const layer: Layer.Layer<
             if (room === null || room.pausedAt != null || room.archivedAt !== null) {
               return { skip: true as const };
             }
+            if (payload.seat.role === "lead" && payload.seat.threadId !== room.leadThreadId)
+              return { skip: true as const };
+            if (payload.directorThreadId && payload.directorThreadId !== room.leadThreadId)
+              return { skip: true as const };
             const acquired = writeLocks.tryAcquire({
               environmentId: candidate.environmentId,
               workspacePath: candidate.workspacePath,
@@ -758,18 +910,19 @@ export const layer: Layer.Layer<
       interactionMode: seat.workspaceMode === "read_only" ? "plan" : "default",
     });
 
-    const { pendingReceipts, rememberReceipt, beginSubmission } = makeRoomOwnerReceipts();
+    const { pendingReceipts, rememberReceipt, beginSubmission } = store.ownerReceipts;
     const remoteSeatCache = new Map<string, CachedRemoteSeatState>();
     const summaryCache = new Map<RoomId, ProjectRoomSummary>();
 
     const deliverToSeat = Effect.fn("RoomService.deliverToSeat")(function* (input: {
+      readonly verifyAssignment?: Effect.Effect<unknown, ProjectRoomError> | undefined;
+      readonly receipt?: { key: string; digest: string } | undefined;
       readonly transfer?: {
         claim: { keep: boolean };
-        digest: string;
-        key: string | undefined;
-        pairingId?: string | undefined;
+
         epoch: Invalidation | undefined;
       };
+      readonly directorThreadId?: ThreadId | undefined;
       readonly seat: ProjectRoomSeat;
       readonly text: string;
       readonly mode: "auto" | "queue";
@@ -801,26 +954,71 @@ export const layer: Layer.Layer<
           (room.pausedAt != null || cancelled === "paused")
         )
           return yield* pausedError();
+        if (input.directorThreadId && room.leadThreadId !== input.directorThreadId)
+          return yield* new ProjectRoomError({
+            code: "conflict",
+            message: "Director changed before dispatch.",
+          });
+        if (input.verifyAssignment) yield* input.verifyAssignment;
         if (!current) return yield* attachmentError("removed", "Seat removed.", "not_found");
         if (current.threadId !== threadId || current.environmentId !== environmentId)
           return yield* attachmentError("changed", "Seat conversation changed.");
       });
+      const receipt = input.receipt;
+      const prior = receipt && pendingReceipts.get(receipt.key);
+      const unknown = () =>
+        attachmentError(
+          "unconfirmed",
+          "Delivery unconfirmed. Check the remote seat before retrying.",
+          "orchestration_error",
+        );
+      if (prior && input.seat.environmentId === localEnvironmentId) return yield* unknown();
       if (input.seat.environmentId !== localEnvironmentId) {
         const { links, mcp } = yield* requirePeerServices().pipe(
-          Effect.mapError((e) => (input.transfer ? linkAttachmentFailure("disabled") : e)),
+          Effect.mapError((e) =>
+            prior ? unknown() : input.transfer ? linkAttachmentFailure("disabled") : e,
+          ),
         );
         const resolved = yield* links
           .resolve(input.seat.environmentId)
           .pipe(
             Effect.mapError((cause) =>
-              input.transfer
-                ? linkAttachmentFailure(cause.reason)
-                : toOrchestrationError(
-                    `Remote environment for @${input.seat.handle} is offline`,
-                    cause,
-                  ),
+              prior
+                ? unknown()
+                : input.transfer
+                  ? linkAttachmentFailure(cause.reason)
+                  : toOrchestrationError(
+                      `Remote environment for @${input.seat.handle} is offline`,
+                      cause,
+                    ),
             ),
           );
+
+        const target = requestDigest([input.seat.environmentId, input.seat.threadId], "", []);
+
+        if (prior && input.clientRequestId) {
+          if (prior.pairingId !== resolved.pairingId || prior.target !== target)
+            return yield* linkAttachmentFailure("pairing_changed");
+          if (input.transfer) input.transfer.claim.keep = true;
+          const state = yield* mcp
+            .call({
+              expectedPairingId: resolved.pairingId,
+              environmentId: input.seat.environmentId,
+              tool: "t3_room_peer_seat_state",
+              arguments: {
+                threadId: input.seat.threadId,
+                limit: 1,
+                clientRequestId: input.clientRequestId,
+              },
+              limits: peerCallLimits(input.seat),
+              success: RoomPeerSeatStateResult,
+            })
+            .pipe(Effect.timeout("3 seconds"), Effect.mapError(unknown));
+          if (!state.trackedRun || state.threadId !== input.seat.threadId) return yield* unknown();
+          return { delivery: "queued" as const, runId: state.trackedRun.runId };
+        }
+        const reserve = () =>
+          !receipt || beginSubmission(receipt.key, receipt.digest, resolved.pairingId, target);
         if (input.attachments?.length) {
           if (Option.isNone(http) || Option.isNone(fs) || Option.isNone(serverConfigOpt))
             return yield* attachmentError("upload", "Attachment upload unavailable.");
@@ -828,8 +1026,7 @@ export const layer: Layer.Layer<
             fileSystem = fs.value,
             { attachmentsDir } = serverConfigOpt.value;
           const { pairingId } = resolved;
-          if (input.transfer?.pairingId !== undefined && input.transfer.pairingId !== pairingId)
-            return yield* linkAttachmentFailure("pairing_changed");
+
           const peer = {
             expectedPairingId: pairingId,
             environmentId: input.seat.environmentId,
@@ -879,7 +1076,7 @@ export const layer: Layer.Layer<
           yield* checkTarget;
           const transfer = input.transfer;
           if (transfer) transfer.claim.keep = true;
-          const discard = transfer && beginSubmission(transfer.key, transfer.digest, pairingId);
+          if (!reserve()) return yield* unknown();
           const result = yield* mcp
             .call({
               ...peer,
@@ -898,7 +1095,7 @@ export const layer: Layer.Layer<
               Effect.timeout("1 minute"),
               Effect.mapError((cause) => {
                 const error = peerAttachmentFailure(cause, input.transfer?.claim);
-                if (!transfer?.claim.keep) discard?.();
+                if (receipt && !transfer?.claim.keep) pendingReceipts.delete(receipt.key);
                 return error;
               }),
             );
@@ -907,9 +1104,12 @@ export const layer: Layer.Layer<
             runId: result.runId,
           };
         }
+        if (input.directorThreadId || input.seat.role === "lead") yield* checkTarget;
+        if (!reserve()) return yield* unknown();
         const remoteResult = yield* mcp
           .call({
             environmentId: input.seat.environmentId,
+            expectedPairingId: resolved.pairingId,
             tool: "t3_thread_send",
             arguments: {
               threadId: input.seat.threadId,
@@ -925,16 +1125,21 @@ export const layer: Layer.Layer<
           })
           .pipe(
             Effect.mapError((cause) =>
-              toOrchestrationError(
-                `Failed to deliver message to remote seat @${input.seat.handle}`,
-                cause,
-              ),
+              receipt
+                ? unknown()
+                : toOrchestrationError(
+                    `Failed to deliver message to remote seat @${input.seat.handle}`,
+                    cause,
+                  ),
             ),
           );
         return { delivery: remoteResult.delivery, runId: remoteResult.runId };
       }
 
       if (input.attachments?.length) yield* checkTarget;
+      // Recheck the lead after asynchronous mode, workspace and lock-holder reads.
+      const verifyDirector =
+        input.directorThreadId || input.seat.role === "lead" ? checkTarget : Effect.void;
       const commandId = (input.clientRequestId ?? (yield* nextId("cmd"))) as CommandId;
       const messageId = (
         input.clientRequestId !== undefined ? `${input.clientRequestId}:msg` : yield* nextId("msg")
@@ -977,6 +1182,7 @@ export const layer: Layer.Layer<
           const gate = yield* writeLockSemaphore.withPermits(1)(
             Effect.gen(function* () {
               const liveHolderSeats = yield* collectLiveLocalHolderSeats(input.seat.seatId);
+              yield* verifyDirector;
               const attempt = writeLocks.tryAcquire({
                 environmentId: input.seat.environmentId,
                 workspacePath,
@@ -993,6 +1199,7 @@ export const layer: Layer.Layer<
               }
               const waiterId = yield* nextId("wlock");
               const payload: PendingWriteLockPayload = {
+                directorThreadId: input.directorThreadId,
                 seat: input.seat,
                 text: input.text,
                 mode: input.mode,
@@ -1028,6 +1235,7 @@ export const layer: Layer.Layer<
         }
       }
 
+      if (!acquiredWriteLock) yield* verifyDirector;
       if (input.transfer) input.transfer.claim.keep = true;
       const sendExit = yield* Effect.exit(
         threads.sendToThread({
@@ -1961,12 +2169,11 @@ export const layer: Layer.Layer<
 
       const [records, projectTitle, unreadCount] = yield* Effect.all([
         threads
-          .getThreadRecords(seat.threadId, [
-            "runs",
-            "providerThreads",
-            "providerTurns",
-            "runtimeRequests",
-          ])
+          .getThreadRecords(
+            seat.threadId,
+            ["runs", "providerThreads", "providerTurns", "runtimeRequests"],
+            seatStatusFilter,
+          )
           .pipe(Effect.orElseSucceed(() => null)),
         resolveProjectTitle(seat.targetProjectId),
         store.countUnreadForSeat({ roomId: room.id, seat }),
@@ -2174,12 +2381,11 @@ export const layer: Layer.Layer<
           continue;
         }
         const records = yield* threads
-          .getThreadRecords(seat.threadId, [
-            "runs",
-            "providerThreads",
-            "providerTurns",
-            "runtimeRequests",
-          ])
+          .getThreadRecords(
+            seat.threadId,
+            ["runs", "providerThreads", "providerTurns", "runtimeRequests"],
+            seatStatusFilter,
+          )
           .pipe(Effect.orElseSucceed(() => null));
         if (records === null) {
           seatSummaries.push({
@@ -2806,9 +3012,185 @@ export const layer: Layer.Layer<
       },
     );
 
+    const notifyInheritedWork = Effect.fn("RoomService.notifyInheritedWork")(function* (
+      parent: ThreadId,
+      child: OrchestrationV2Subagent,
+    ) {
+      const remote = child.remoteChild;
+      if (
+        !remote ||
+        child.taskboardEnvironmentId !== localEnvironmentId ||
+        child.taskboardTaskId === undefined ||
+        (child.result == null && !remote.waitingForInput && !remote.pendingRequests?.length)
+      )
+        return;
+      const id = child.taskboardTaskId;
+      const room = yield* store.retiredDirector(localEnvironmentId, parent, id);
+      if (room) {
+        const lead = (yield* store.listSeats(room.id)).find(
+          (seat) => seat.seatId === room.leadSeatId,
+        );
+        if (lead && (yield* claimedCard(lead, id))) {
+          const requests = child.result == null ? remote.pendingRequests : undefined;
+          const fallbackQuestionKey =
+            child.result == null ? ":legacy:" + DateTime.formatIso(child.updatedAt) : "";
+          for (const request of requests?.length ? requests : [undefined]) {
+            const inserted = yield* store.appendEntryIfAbsent({
+              id: ((child.result == null ? "director-question:" : "director-result:") +
+                room.id +
+                ":" +
+                parent +
+                ":" +
+                child.id +
+                (request
+                  ? ":" + request.kind + ":" + request.requestId
+                  : fallbackQuestionKey)) as ProjectRoomEntry["id"],
+              roomId: room.id,
+              kind: "system",
+              fromHandle: "system",
+              toHandles: [lead.handle],
+              wokenHandles: [],
+              visibility: "private",
+              injectToDelta: true,
+              sourceThreadId: parent,
+              text:
+                "#" +
+                id +
+                (child.result == null
+                  ? request?.kind === "approval"
+                    ? " 远端任务待审批，请由有权限的审批人在执行端处理。"
+                    : " 远端任务等待答复，请查看执行会话。"
+                  : " 远端任务已返回（" + child.status + "），请在看板核验。") +
+                " task_status " +
+                child.id,
+              now: yield* nowIso,
+            });
+            if (inserted) yield* publishUpdate(room.id);
+          }
+        }
+      }
+    });
+
+    // A worker may already be waiting when the transfer commits, with no further event until answered.
+    const backfillDirectorQuestions = Effect.fn("RoomService.backfillDirectorQuestions")(function* (
+      current: ThreadId,
+    ) {
+      for (const parent of yield* store.directorSources(localEnvironmentId, current)) {
+        const records = yield* threads
+          .getThreadRecords(parent, ["subagents"])
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Cannot read inherited Director work", cause).pipe(Effect.as(null)),
+            ),
+          );
+        if (!records || records.thread.deletedAt !== null) continue;
+        for (const child of records.subagents) {
+          if (
+            child.threadId === parent &&
+            child.origin === "app_owned" &&
+            child.childThreadId === null &&
+            child.result == null &&
+            isOrchestrationV2WorkActive(child.status)
+          ) {
+            yield* notifyInheritedWork(parent, child);
+          }
+        }
+      }
+    });
+
+    const transferDirector = Effect.fn("RoomService.transferDirector")(function* (
+      input: Parameters<RoomServiceShape["updateSeat"]>[0],
+    ) {
+      const change = input.takeover!;
+      if (Object.keys(input).some((key) => !["takeover", "roomId", "seatId"].includes(key))) {
+        return yield* new ProjectRoomError({
+          code: "invalid_input",
+          message: "Transfer the Director separately from other seat edits.",
+        });
+      }
+      const room = yield* store.getRoom(input.roomId);
+      if (
+        !room ||
+        room.leadSeatId !== input.seatId ||
+        room.leadThreadId !== change.expectedThreadId ||
+        room.directoryVersion !== change.expectedDirectoryVersion
+      ) {
+        return yield* new ProjectRoomError({
+          code: "conflict",
+          message: "Room changed. Refresh before transferring the Director.",
+        });
+      }
+      const source = yield* ensureTopLevelThread(change.expectedThreadId);
+      const target = yield* ensureTopLevelThread(change.threadId);
+      if (
+        target.id === source.id ||
+        target.projectId !== room.projectId ||
+        source.projectId !== room.projectId ||
+        target.worktreePath !== source.worktreePath ||
+        target.lineage.parentThreadId !== null ||
+        target.archivedAt != null
+      ) {
+        return yield* new ProjectRoomError({
+          code: "policy_blocked",
+          message: "Choose a different top-level thread in the same project and workspace.",
+        });
+      }
+      const joinedEventSequence = yield* eventSink
+        .latestSequence()
+        .pipe(
+          Effect.mapError((cause) =>
+            toOrchestrationError("Cannot establish Director boundary", cause),
+          ),
+        );
+      for (const id of [source.id, target.id]) {
+        const records = yield* threads
+          .getThreadRecords(id, ["runs", "runtimeRequests"], seatStatusFilter)
+          .pipe(
+            Effect.mapError((cause) =>
+              toOrchestrationError("Cannot verify Director status", cause),
+            ),
+          );
+        if (
+          records.runtimeRequests.some((req) => req.status === "pending") ||
+          records.runs.some(
+            (run) => isRunLive(run) && !(id === source.id && run.status === "waiting"),
+          )
+        ) {
+          return yield* new ProjectRoomError({
+            code: "policy_blocked",
+            message: "Finish pending approvals and active Director turns before transferring.",
+          });
+        }
+      }
+      yield* Effect.gen(function* () {
+        yield* store.transferDirector({
+          ...change,
+          roomId: room.id,
+          seatId: input.seatId,
+          environmentId: localEnvironmentId,
+          title: target.title,
+          joinedEventSequence,
+          now: yield* nowIso,
+        });
+        if (Option.isSome(taskboard) && taskboard.value.refresh) {
+          yield* taskboard.value
+            .refresh()
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Director transferred; taskboard refresh failed", cause),
+              ),
+            );
+        }
+        yield* backfillDirectorQuestions(target.id);
+        yield* publishUpdate(room.id);
+      }).pipe(Effect.uninterruptible);
+      return yield* buildSnapshot(room.id);
+    });
+
     const updateSeat: RoomServiceShape["updateSeat"] = Effect.fn("RoomService.updateSeat")(
       function* (input) {
         const now = yield* nowIso;
+        if (input.takeover) return yield* transferDirector(input);
         let handoffCard: SeatHandoffCard | null | undefined = undefined;
         if (input.handoffCard !== undefined) {
           if (input.handoffCard === null) {
@@ -3158,6 +3540,7 @@ export const layer: Layer.Layer<
         }));
 
       const wokenHandles: string[] = [...entry.wokenHandles];
+      const unconfirmedHandles: string[] = [];
       const skippedHandles: string[] = entry.toHandles.filter(
         (handle) =>
           !wokenHandles.includes(handle) && !targetSeats.some((seat) => seat.handle === handle),
@@ -3166,9 +3549,11 @@ export const layer: Layer.Layer<
         if (wokenHandles.includes(seat.handle)) continue;
         const deliveryId = clientRequestId ? `room_post:${entry.id}:${seat.seatId}` : undefined;
         yield* maybeAutoRotateSeatIfNeeded(room, seat).pipe(Effect.orElseSucceed(() => false));
+        const previous = deliveryId ? pendingReceipts.get(deliveryId) : undefined;
         const delivered =
-          (deliveryId && pendingReceipts.get(deliveryId)) ||
+          (previous?.pairingId === undefined ? previous : undefined) ??
           (yield* deliverToSeat({
+            receipt: deliveryId ? { key: deliveryId, digest } : undefined,
             clientRequestId: deliveryId,
             seat,
             text: input.text,
@@ -3186,6 +3571,8 @@ export const layer: Layer.Layer<
             ),
           ));
         if (!delivered) {
+          if (deliveryId && pendingReceipts.get(deliveryId)?.pairingId)
+            unconfirmedHandles.push(seat.handle);
           skippedHandles.push(seat.handle);
           continue;
         }
@@ -3202,7 +3589,13 @@ export const layer: Layer.Layer<
       }
       yield* publishUpdate(room.id);
       const snapshot = yield* buildSnapshot(room.id);
-      return { entry, wokenHandles, skippedHandles, snapshot };
+      return {
+        entry,
+        wokenHandles,
+        skippedHandles,
+        ...(unconfirmedHandles.length ? { unconfirmedHandles } : {}),
+        snapshot,
+      };
     }, serializeOwnerSend);
 
     const feedLead: RoomServiceShape["feedLead"] = Effect.fn("RoomService.feedLead")(
@@ -3336,7 +3729,11 @@ export const layer: Layer.Layer<
           });
         }
         const seats = yield* store.listSeats(room.id);
-        const caller = seats.find((s) => s.threadId === input.callerThreadId);
+        const caller = seats.find(
+          (s) =>
+            s.threadId === input.callerThreadId &&
+            s.environmentId === (input.callerEnvironmentId ?? localEnvironmentId),
+        );
         if (!caller) {
           return yield* new ProjectRoomError({
             code: "not_found",
@@ -3500,7 +3897,11 @@ export const layer: Layer.Layer<
           });
         }
         const seats = yield* store.listSeats(room.id);
-        const caller = seats.find((s) => s.threadId === input.callerThreadId);
+        const caller = seats.find(
+          (s) =>
+            s.threadId === input.callerThreadId &&
+            s.environmentId === (input.callerEnvironmentId ?? localEnvironmentId),
+        );
         const lead = seats.find((s) => s.seatId === room.leadSeatId);
         if (!caller || !lead) {
           return yield* new ProjectRoomError({
@@ -3614,7 +4015,11 @@ export const layer: Layer.Layer<
           });
         }
         const seats = yield* store.listSeats(room.id);
-        const caller = seats.find((s) => s.threadId === input.callerThreadId);
+        const caller = seats.find(
+          (s) =>
+            s.threadId === input.callerThreadId &&
+            s.environmentId === (input.callerEnvironmentId ?? localEnvironmentId),
+        );
         const target = seats.find(
           (s) => s.handle.toLowerCase() === input.targetHandle.toLowerCase(),
         );
@@ -3631,6 +4036,35 @@ export const layer: Layer.Layer<
           });
         }
 
+        const assignment = input.assignment;
+        const verifyAssignment =
+          assignment &&
+          Effect.gen(function* () {
+            const card = yield* claimedCard(caller, assignment.taskboardTaskId);
+            if (
+              assignment.taskboardRevision !== undefined &&
+              card?.revision !== assignment.taskboardRevision
+            )
+              return yield* new ProjectRoomError({
+                code: "conflict",
+                message: "Stale taskboard revision. Refresh before dispatch.",
+              });
+            if (card?.status !== "doing" || input.visibility === "room" || target.role === "lead") {
+              return yield* new ProjectRoomError({
+                code: "policy_blocked",
+                message:
+                  "A task brief requires a private delivery from the lead to a worker and a doing card claimed by this lead.",
+              });
+            }
+            return card;
+          });
+        let text = input.text;
+        if (assignment && verifyAssignment) {
+          const card = yield* verifyAssignment;
+          const { acceptance } = assignment;
+          // Never forward board history, other workers' output or private notes.
+          text = `[主持端 ${localEnvironmentId} 看板 #${card.id}]\n${input.text}\n验收要求：${acceptance}`;
+        }
         const now = yield* nowIso;
         const guard = yield* checkAndReserveAgentWake({
           room,
@@ -3666,15 +4100,18 @@ export const layer: Layer.Layer<
           toHandles: [target.handle],
           wokenHandles: [],
           visibility: input.visibility ?? "private",
+          injectToDelta: false,
           sourceThreadId: caller.threadId,
-          text: input.text,
+          text,
           now,
         });
 
         yield* maybeAutoRotateSeatIfNeeded(room, target).pipe(Effect.orElseSucceed(() => false));
         const delivered = yield* deliverToSeat({
+          verifyAssignment,
+          directorThreadId: caller.role === "lead" ? caller.threadId : undefined,
           seat: target,
-          text: input.text,
+          text,
           mode: input.deliveryMode ?? "auto",
           createdBy: "agent",
           creationSource: "mcp",
@@ -3716,6 +4153,7 @@ export const layer: Layer.Layer<
         return {
           entry: persistedEntry,
           targetHandle: target.handle,
+          targetEnvironmentId: target.environmentId,
           targetThreadId: target.threadId,
           woken: true,
         };
@@ -4144,13 +4582,7 @@ export const layer: Layer.Layer<
       const dispatchMode = attachments.length
         ? "queue"
         : (input.dispatchMode ?? (seat.letCook ? "queue" : "auto"));
-      const transfer = {
-        claim,
-        epoch,
-        digest,
-        key: clientRequestId ? receiptKey : undefined,
-        pairingId: pending?.pairingId,
-      };
+      const transfer = { claim, epoch };
       const delivered =
         (pending?.pairingId === undefined ? pending : undefined) ??
         (yield* deliverToSeat({
@@ -4158,6 +4590,7 @@ export const layer: Layer.Layer<
           text: input.text,
           mode: dispatchMode,
           attachments,
+          receipt: clientRequestId ? { key: receiptKey, digest } : undefined,
           ...(attachments.length ? { transfer } : {}),
           createdBy: "user",
           creationSource: "web",
@@ -4327,6 +4760,7 @@ export const layer: Layer.Layer<
             room,
             seat,
             card: persistedCard,
+            directorWork: yield* directorWork(seat),
             note: input.isAutoRotation === true ? undefined : input.note,
           });
         }
@@ -4872,12 +5306,10 @@ export const layer: Layer.Layer<
         return false;
       }
       const records = yield* threads
-        .getThreadRecords(input.seat.threadId, [
-          "runs",
-          "providerThreads",
-          "turnItems",
-          "runtimeRequests",
-        ])
+        .getThreadRecords(input.seat.threadId, ["runs", "providerThreads", "turnItems"], {
+          // Background work from an older run can still hold completion.
+          turnItemStatuses: ["pending", "running", "waiting"],
+        })
         .pipe(Effect.orElseSucceed(() => null));
       if (records === null) return false;
 
@@ -4889,16 +5321,44 @@ export const layer: Layer.Layer<
       const unsettled = yield* store
         .listUnsettledDispatchesForSeat({ roomId: input.room.id, seatId: input.seat.seatId })
         .pipe(Effect.orElseSucceed(() => []));
+      const sortedRuns = [...records.runs]
+        .filter((r) => r.status !== "rolled_back")
+        .toSorted((a, b) => a.ordinal - b.ordinal);
+      const targetRun =
+        input.explicitRunId !== undefined
+          ? records.runs.find((r) => r.id === input.explicitRunId)
+          : sortedRuns.at(-1);
+      // Only read settled output for the target and outstanding reports, never the
+      // entire history. Recheck the status in the same snapshot as the summary items.
+      const summaryIds = new Set(unsettled.map((d) => d.runId).filter((id) => id !== null));
+      if (targetRun && (!hasActiveRun || input.explicitRunId !== undefined)) {
+        summaryIds.add(targetRun.id);
+      }
+      const runIds = records.runs
+        .filter(
+          (run) =>
+            summaryIds.has(run.id) &&
+            (run.status === "completed" || run.status === "failed" || run.status === "interrupted"),
+        )
+        .map((run) => run.id);
+      if (runIds.length === 0) return false;
+      const summaries = yield* threads
+        .getThreadRecords(input.seat.threadId, ["runs", "turnItems"], {
+          runIds,
+          turnItemRunIds: runIds,
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (!summaries) return false;
       for (const disp of unsettled) {
         if (disp.runId === null) continue;
-        const dispRun = records.runs.find((r) => r.id === disp.runId);
+        const dispRun = summaries.runs.find((r) => r.id === disp.runId);
         if (
           dispRun !== undefined &&
           (dispRun.status === "completed" ||
             dispRun.status === "failed" ||
             dispRun.status === "interrupted")
         ) {
-          const dispItems = records.turnItems.filter((item) => item.runId === dispRun.id);
+          const dispItems = summaries.turnItems.filter((item) => item.runId === dispRun.id);
           const dispSummary = formatTurnCompleteSummary({
             status: dispRun.status,
             turnItems: dispItems,
@@ -4919,14 +5379,11 @@ export const layer: Layer.Layer<
         return anyFallbackSent;
       }
 
-      const sortedRuns = [...records.runs]
-        .filter((r) => r.status !== "rolled_back")
-        .toSorted((a, b) => a.ordinal - b.ordinal);
-      const targetRun =
-        input.explicitRunId !== undefined
-          ? records.runs.find((r) => r.id === input.explicitRunId)
-          : sortedRuns.at(-1);
-      if (targetRun === undefined) return anyFallbackSent;
+      if (
+        !targetRun ||
+        !summaries.runs.some((r) => r.id === targetRun.id && r.status === targetRun.status)
+      )
+        return anyFallbackSent;
 
       // Only project runs that are still in a valid terminal state (not rolled back / cancelled).
       if (
@@ -4972,7 +5429,7 @@ export const layer: Layer.Layer<
         return anyFallbackSent;
       }
 
-      const runItems = records.turnItems.filter((item) => item.runId === targetRun.id);
+      const runItems = summaries.turnItems.filter((item) => item.runId === targetRun.id);
       const text = formatTurnCompleteSummary({ status: targetRun.status, turnItems: runItems });
 
       // NEVER advance the authoring seat's cursor here; keep mid-run incoming messages visible.
@@ -5009,6 +5466,9 @@ export const layer: Layer.Layer<
       stored: OrchestrationV2StoredEvent,
     ) {
       const event = stored.event;
+      if (event.type === "subagent.updated") {
+        yield* notifyInheritedWork(event.threadId, event.payload);
+      }
       const shouldCheckSettlement =
         (event.type === "run.updated" &&
           (event.payload.status === "completed" ||
@@ -5161,10 +5621,16 @@ export const layer: Layer.Layer<
           for (const room of activeRooms) {
             if (room.pausedAt != null) continue;
             const roomSeats = yield* store.listSeats(room.id).pipe(Effect.orElseSucceed(() => []));
-            const unsettled = yield* store
-              .listUnsettledDispatches(room.id)
-              .pipe(Effect.orElseSucceed(() => []));
-            if (unsettled.length > 0 && room.wakePolicy === "assisted") {
+            // A failed reservation leaves the dispatch pending. Wait for a fresh
+            // budget instead of re-reading the transcript and rewriting the block every sweep.
+            const waitingForBudget =
+              room.hopsUsedSinceHuman >= room.hopBudgetPerHumanTurn &&
+              room.lastBlockReason === `fallback_hop_budget:${room.hopBudgetPerHumanTurn}`;
+            const unsettled =
+              room.wakePolicy === "assisted" && !waitingForBudget
+                ? yield* store.listUnsettledDispatches(room.id).pipe(Effect.orElseSucceed(() => []))
+                : [];
+            if (unsettled.length > 0) {
               const seatById = new Map(roomSeats.map((s) => [s.seatId, s]));
               const nowSweep = yield* nowIso;
               for (const disp of unsettled) {
@@ -5173,7 +5639,10 @@ export const layer: Layer.Layer<
                   continue;
                 }
                 const dispRecords = yield* threads
-                  .getThreadRecords(dispSeat.threadId, ["runs", "turnItems"])
+                  .getThreadRecords(dispSeat.threadId, ["runs", "turnItems"], {
+                    runIds: [disp.runId],
+                    turnItemRunIds: [disp.runId],
+                  })
                   .pipe(Effect.orElseSucceed(() => null));
                 const dispRun = dispRecords?.runs.find((r) => r.id === disp.runId);
                 if (
@@ -5447,6 +5916,7 @@ export const layer: Layer.Layer<
           room: updatedRoom,
           seat: lead,
           card,
+          directorWork: yield* directorWork(lead),
           mandatoryTask: input.prompt,
         });
         freshContext = true;
@@ -5523,6 +5993,8 @@ export const layer: Layer.Layer<
     });
 
     return RoomService.of({
+      inheritedRemoteTask,
+      directorWork,
       listRooms,
       getRoom,
       findForThread,

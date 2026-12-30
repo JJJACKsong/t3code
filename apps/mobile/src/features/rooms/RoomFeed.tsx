@@ -47,10 +47,8 @@ import { useNavigation } from "@react-navigation/native";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomSnapshot } from "@t3tools/contracts/room";
-import { useAtomValue } from "@effect/atom-react";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useThreadShells } from "../../state/entities";
-import { taskboardEnvironment } from "../../state/taskboard";
+import { useRoomTaskboards } from "./roomTaskboards";
 import { useGT, useMessages } from "gt-react-native";
 import {
   EMPTY_REQUEST_PAGE,
@@ -246,14 +244,14 @@ function Timeline(
   const locale = useFormattingLocale();
   const time = useMessageTimeFormatter();
   const now = useNowMinuteMs(foreground);
-  const board = useAtomValue(taskboardEnvironment.snapshot(host));
+  const roomBoards = useRoomTaskboards(host, detail.seats);
   const threads = useThreadShells();
   const linkCards = roomLinkCards(
     host,
     view.items,
     detail.seats,
     threads,
-    AsyncResult.getOrElse(board, () => null)?.tasks ?? [],
+    roomBoards.tasks,
     useMessages(),
   );
   const dates = roomDayBreaks(view.items, new Date(now));

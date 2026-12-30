@@ -27,11 +27,13 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { PhoneChip } from "../../components/phone/PhoneChip";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { cn } from "../../lib/cn";
+import { uuidv4 } from "../../lib/uuid";
 import { useEnvironmentQuery } from "../../state/query";
 import { taskboardEnvironment } from "../../state/taskboard";
 import {
   canTransitionTaskStatus,
   closeTaskInput,
+  taskboardRevisionConflict,
   withoutSent,
   type MobileTaskboardPermissions,
 } from "./taskboard-mobile";
@@ -90,7 +92,15 @@ export function TaskboardDetailModal(props: {
     events: ReadonlyArray<TaskboardEvent>,
     links?: ReadonlyArray<TaskboardLinkedTask>,
   ) => void;
-  readonly onNavigateThread: (threadId: string, envId?: string) => void;
+  readonly onNavigateThread: (threadId: string, envId?: string, linkedLabel?: string) => void;
+  readonly onRequestRework?:
+    | ((input: {
+        readonly environmentId: EnvironmentId;
+        readonly taskId: number;
+        readonly message: string;
+        readonly clientRequestId: string;
+      }) => void)
+    | undefined;
 }) {
   const gt = useGT();
   const detailQuery = useEnvironmentQuery(
@@ -146,6 +156,7 @@ export function TaskboardDetailModal(props: {
                 onOpenTask={props.onOpenTask}
                 onLaunch={props.onLaunch}
                 onNavigateThread={props.onNavigateThread}
+                onRequestRework={props.onRequestRework}
               />
             ) : isLoading ? (
               <View className="flex-1 items-center justify-center gap-3 px-6">
@@ -186,7 +197,15 @@ function TaskboardDetailContent(props: {
     events: ReadonlyArray<TaskboardEvent>,
     links?: ReadonlyArray<TaskboardLinkedTask>,
   ) => void;
-  readonly onNavigateThread: (threadId: string, envId?: string) => void;
+  readonly onNavigateThread: (threadId: string, envId?: string, linkedLabel?: string) => void;
+  readonly onRequestRework?:
+    | ((input: {
+        readonly environmentId: EnvironmentId;
+        readonly taskId: number;
+        readonly message: string;
+        readonly clientRequestId: string;
+      }) => void)
+    | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -207,6 +226,7 @@ function TaskboardDetailContent(props: {
   const appendMode = edits.messageKind ?? "note";
   const appendMessage = edits.message ?? "";
   const appendSha = edits.messageSha ?? "";
+  const reworkNote = edits.reworkNote ?? "";
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const [busy, setBusy] = useState(false);
@@ -243,8 +263,11 @@ function TaskboardDetailContent(props: {
     setBusy(false);
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
+        const failure = squashAtomCommandFailure(result);
         setFeedbackError(
-          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg`Task update failed`),
+          taskboardRevisionConflict(failure)
+            ? gt`This task changed elsewhere. Refresh and review before retrying.`
+            : (errorDisplayMessage(failure, m) ?? m(msg`Task update failed`)),
         );
       }
       return false;
@@ -265,6 +288,7 @@ function TaskboardDetailContent(props: {
       repo: effectiveRepo.trim(),
       nextStep: effectiveNextStep.trim(),
       description: effectiveDescription,
+      ...(props.detail.revision !== undefined ? { expectedRevision: props.detail.revision } : {}),
       actor: "user",
       envId: taskEnvId,
     });
@@ -336,49 +360,106 @@ function TaskboardDetailContent(props: {
   };
 
   const handleSubmitClose = async () => {
-    if (!permissions.canParkAndClose) return;
+    if (!permissions.canParkAndClose || busy) return;
     if (!closeSummary.trim()) {
       setFeedbackError(gt`Close summary cannot be empty`);
       return;
     }
+    const clientRequestId = edits.pendingCloseRequestId ?? uuidv4();
+    if (!edits.pendingCloseRequestId) change({ pendingCloseRequestId: clientRequestId });
     const ok = await runMutation(taskboardEnvironment.close, {
-      ...closeTaskInput(task, {
-        summary: closeSummary,
-        prUrl: closePrUrl,
-        commitSha: closeCommit,
-      }),
+      ...closeTaskInput(
+        task,
+        {
+          summary: closeSummary,
+          prUrl: closePrUrl,
+          commitSha: closeCommit,
+        },
+        {
+          clientRequestId,
+          expectedRevision: props.detail.revision,
+        },
+      ),
       actor: "user",
       envId: taskEnvId,
     });
-    if (ok) change({ form: null });
+    if (ok) change({ form: null, pendingCloseRequestId: undefined });
+  };
+
+  const handleSubmitRework = async () => {
+    if (!permissions.canNoteAndCommit || busy) return;
+    const text = reworkNote.trim();
+    if (!text) {
+      setFeedbackError(gt`Describe what needs to change before sending`);
+      return;
+    }
+    const clientRequestId = edits.pendingReworkRequestId ?? uuidv4();
+    if (!edits.pendingReworkRequestId) change({ pendingReworkRequestId: clientRequestId });
+    const message = gt`[Rework requested] ${{ text }}`;
+    const ok = await runMutation(taskboardEnvironment.note, {
+      id: task.id,
+      message,
+      clientRequestId,
+      ...(props.detail.revision !== undefined ? { expectedRevision: props.detail.revision } : {}),
+      actor: "user",
+      envId: taskEnvId,
+    });
+    if (ok) {
+      change({ form: null, reworkNote: undefined, pendingReworkRequestId: undefined });
+      setFeedbackNotice(gt`Change request recorded on this task.`);
+      props.onRequestRework?.({
+        environmentId: taskEnvId,
+        taskId: task.id,
+        message,
+        clientRequestId,
+      });
+    }
   };
 
   const handleAppendSubmit = async () => {
-    if (!permissions.canNoteAndCommit) return;
+    if (!permissions.canNoteAndCommit || busy) return;
     const text = appendMessage.trim();
     if (!text) {
       setFeedbackError(gt`Message cannot be empty`);
       return;
     }
-    const ok =
-      appendMode === "commit"
-        ? await runMutation(taskboardEnvironment.commit, {
-            id: task.id,
-            message: text,
-            ...(appendSha.trim() ? { commitSha: appendSha.trim() } : {}),
-            actor: "user",
-            envId: taskEnvId,
-          })
-        : await runMutation(taskboardEnvironment.note, {
-            id: task.id,
-            message: text,
-            actor: "user",
-            envId: taskEnvId,
-          });
+    const isCommit = appendMode === "commit";
+    const existingId = isCommit ? edits.pendingCommitRequestId : edits.pendingNoteRequestId;
+    const clientRequestId = existingId ?? uuidv4();
+    if (!existingId) {
+      change(
+        isCommit
+          ? { pendingCommitRequestId: clientRequestId }
+          : { pendingNoteRequestId: clientRequestId },
+      );
+    }
+    const ok = isCommit
+      ? await runMutation(taskboardEnvironment.commit, {
+          id: task.id,
+          message: text,
+          clientRequestId,
+          ...(props.detail.revision !== undefined
+            ? { expectedRevision: props.detail.revision }
+            : {}),
+          ...(appendSha.trim() ? { commitSha: appendSha.trim() } : {}),
+          actor: "user",
+          envId: taskEnvId,
+        })
+      : await runMutation(taskboardEnvironment.note, {
+          id: task.id,
+          message: text,
+          clientRequestId,
+          ...(props.detail.revision !== undefined
+            ? { expectedRevision: props.detail.revision }
+            : {}),
+          actor: "user",
+          envId: taskEnvId,
+        });
     if (ok) {
       change((now) => ({
         message: withoutSent(now.message ?? "", appendMessage),
         messageSha: withoutSent(now.messageSha ?? "", appendSha),
+        ...(isCommit ? { pendingCommitRequestId: undefined } : { pendingNoteRequestId: undefined }),
       }));
     }
   };
@@ -494,6 +575,18 @@ function TaskboardDetailContent(props: {
                 {gt`Direct connection required to start or continue a thread.`}
               </Text>
             ) : null}
+            {permissions.canNoteAndCommit && task.status !== "todo" ? (
+              <View testID="taskboard-detail-request-changes">
+                <Button
+                  tone="secondary"
+                  size="compact"
+                  icon="arrow.uturn.backward"
+                  label={gt`Request changes`}
+                  disabled={busy}
+                  onPress={() => change({ form: form === "rework" ? null : "rework" })}
+                />
+              </View>
+            ) : null}
           </View>
         ) : (
           <View className="gap-2 rounded-lg bg-subtle p-3">
@@ -548,6 +641,41 @@ function TaskboardDetailContent(props: {
         </TaskboardCard>
       ) : null}
 
+      {/* Quick rework / change request form */}
+      {form === "rework" && permissions.canNoteAndCommit ? (
+        <TaskboardCard testID="taskboard-rework-form" tone="warning" className="gap-2.5">
+          <Text className="text-sm font-t3-semibold text-foreground">{gt`Request changes`}</Text>
+          <TextInput
+            testID="taskboard-rework-input"
+            multiline
+            value={reworkNote}
+            onChangeText={(next) => change({ reworkNote: next, pendingReworkRequestId: undefined })}
+            placeholder={gt`Describe what should change or be reworked…`}
+            accessibilityLabel={gt`Change request details`}
+            textAlignVertical="top"
+            className="min-h-20 rounded-xl px-3 py-2.5 text-sm"
+          />
+          <View className="flex-row gap-2">
+            <View testID="taskboard-rework-submit">
+              <Button
+                tone="primary"
+                size="compact"
+                icon="arrow.uturn.backward"
+                label={gt`Send revision note`}
+                disabled={busy || !reworkNote.trim()}
+                onPress={() => void handleSubmitRework()}
+              />
+            </View>
+            <Button
+              tone="text"
+              size="compact"
+              label={gt`Cancel`}
+              onPress={() => change({ form: null })}
+            />
+          </View>
+        </TaskboardCard>
+      ) : null}
+
       {/* Close / Archive inline form */}
       {form === "close" && permissions.canParkAndClose ? (
         <TaskboardCard testID="taskboard-close-form" tone="strong" className="gap-2.5">
@@ -563,7 +691,9 @@ function TaskboardDetailContent(props: {
             testID="taskboard-close-summary-input"
             multiline
             value={closeSummary}
-            onChangeText={(closeSummary) => change({ closeSummary })}
+            onChangeText={(closeSummary) =>
+              change({ closeSummary, pendingCloseRequestId: undefined })
+            }
             placeholder={gt`Summary of what was completed (required)`}
             accessibilityLabel={gt`Completion summary`}
             textAlignVertical="top"
@@ -572,7 +702,7 @@ function TaskboardDetailContent(props: {
           <TextInput
             testID="taskboard-close-pr-input"
             value={closePrUrl}
-            onChangeText={(closePrUrl) => change({ closePrUrl })}
+            onChangeText={(closePrUrl) => change({ closePrUrl, pendingCloseRequestId: undefined })}
             placeholder={gt`PR URL (optional)`}
             accessibilityLabel={gt`PR URL`}
             autoCapitalize="none"
@@ -581,7 +711,9 @@ function TaskboardDetailContent(props: {
           <TextInput
             testID="taskboard-close-sha-input"
             value={closeCommit}
-            onChangeText={(closeCommit) => change({ closeCommit })}
+            onChangeText={(closeCommit) =>
+              change({ closeCommit, pendingCloseRequestId: undefined })
+            }
             placeholder={gt`Commit SHA (optional)`}
             accessibilityLabel={gt`Commit SHA`}
             autoCapitalize="none"
@@ -754,7 +886,14 @@ function TaskboardDetailContent(props: {
         testID="taskboard-append-message-input"
         multiline
         value={appendMessage}
-        onChangeText={(message) => change({ message })}
+        onChangeText={(message) =>
+          change({
+            message,
+            ...(appendMode === "commit"
+              ? { pendingCommitRequestId: undefined }
+              : { pendingNoteRequestId: undefined }),
+          })
+        }
         placeholder={
           appendMode === "commit"
             ? gt`What did this commit accomplish?`
@@ -792,6 +931,7 @@ function TaskboardDetailContent(props: {
     <>
       <Text className="text-sm font-t3-semibold text-foreground">{gt`Timeline`}</Text>
       <TaskboardTimeline
+        remoteWork={props.detail.remoteWork}
         task={task}
         events={events}
         environmentId={taskEnvId}

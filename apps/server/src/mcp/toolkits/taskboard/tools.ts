@@ -24,6 +24,10 @@ const { targetEnvironmentId: _targetEnvironmentId, ...listFields } =
   TaskboardContract.TaskboardListInput.fields;
 const id = { id: TaskboardContract.TaskboardRef.fields.id, environmentId };
 const message = TaskboardContract.TaskboardNoteInput.fields.message;
+const retry = {
+  clientRequestId: TaskboardContract.TaskboardNoteInput.fields.clientRequestId,
+  expectedRevision: TaskboardContract.TaskboardNoteInput.fields.expectedRevision,
+};
 const nextStep = Schema.optional(Schema.String);
 const prUrl = Schema.optional(Schema.String);
 const commitSha = Schema.optional(Schema.String);
@@ -46,6 +50,7 @@ export const TaskboardToolkit = Toolkit.make(
       "Create a task for work that spans sessions. Supports @repo title quick entry. Main sessions only.",
     parameters: Schema.Struct({
       environmentId,
+      clientRequestId: retry.clientRequestId,
       title: TaskboardContract.TaskboardCreateInput.fields.title,
       description: Schema.optional(Schema.String),
       repo: Schema.optional(Schema.String),
@@ -80,7 +85,7 @@ export const TaskboardToolkit = Toolkit.make(
     ...shared,
     description:
       "Append a task note and optionally update its next step or PR. Main sessions only.",
-    parameters: Schema.Struct({ ...id, message, nextStep, prUrl }),
+    parameters: Schema.Struct({ ...id, ...retry, message, nextStep, prUrl }),
     success: TaskboardContract.TaskboardDetail,
   }).annotate(McpSchema.EnabledWhen, Invocation.hiddenFromSubagents),
   Tool.make("taskboard_park", {
@@ -95,6 +100,7 @@ export const TaskboardToolkit = Toolkit.make(
       "Close a task with a summary, optional PR and commit. Records this session automatically. Main sessions only.",
     parameters: Schema.Struct({
       ...id,
+      ...retry,
       summary: TaskboardContract.TaskboardCloseInput.fields.summary,
       prUrl,
       commitSha,

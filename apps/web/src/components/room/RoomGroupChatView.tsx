@@ -10,11 +10,17 @@ import type {
 } from "@t3tools/contracts/room";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { useAtomValue } from "@effect/atom-react";
+import { taskCompositeKey } from "@t3tools/client-runtime/taskboard";
+import { EnvironmentId as EnvironmentIdSchema } from "@t3tools/contracts/baseSchemas";
+import type { TaskboardSnapshot, TaskboardTask } from "@t3tools/contracts/taskboard";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useNavigate } from "@tanstack/react-router";
 import { environmentThreadShells } from "~/state/threads";
 import { taskboardEnvironment } from "~/taskboard/taskboardAtoms";
-import { T, useGT, useMessages } from "gt-react";
+import { extractUnconfirmedHandles } from "./roomInbox.logic";
+import { roomUnconfirmedHandlesFor } from "./roomDeliveryState";
+import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ListTodoIcon,
   ArrowDownIcon,
@@ -33,6 +39,7 @@ import {
   canMarkRoomRead,
   ROOM_READ_DELAY_MS,
   roomDayBreaks,
+  roomEntryCompositeKey,
   roomLinkCards,
   type RoomLinkCard,
   roomReplyFor,
@@ -75,6 +82,19 @@ import { PendingRequestItem } from "./RoomPendingRequest";
 
 const pendingRequestKey = (request: ProjectRoomPendingRequestRef) =>
   `${request.environmentId}:${request.threadId}:${request.requestId}`;
+
+const roomTaskboardSnapshotsAtom = Atom.family((idsKey: string) => {
+  const ids = idsKey ? idsKey.split("\0").map((id) => EnvironmentIdSchema.make(id)) : [];
+  return Atom.make(
+    (get): ReadonlyMap<EnvironmentId, AsyncResult.AsyncResult<TaskboardSnapshot, unknown>> => {
+      const results = new Map<EnvironmentId, AsyncResult.AsyncResult<TaskboardSnapshot, unknown>>();
+      for (const envId of ids) {
+        results.set(envId, get(taskboardEnvironment.snapshot(envId)));
+      }
+      return results;
+    },
+  );
+});
 
 const SCROLL_BOTTOM_THRESHOLD_PX = 80;
 
@@ -302,7 +322,14 @@ function TimelineBubble(props: {
         ) : null}
 
         {props.cards?.map((card) => (
-          <LinkCard key={"taskId" in card.target ? card.target.taskId : "pr"} card={card} />
+          <LinkCard
+            key={
+              "taskId" in card.target
+                ? taskCompositeKey(card.target.environmentId, card.target.taskId)
+                : `${card.target.environmentId}:${card.target.repository}:${card.target.number}`
+            }
+            card={card}
+          />
         ))}
         {imageRefs.length > 0 ? (
           <div className={cn("flex flex-wrap gap-1.5", isOwner ? "justify-end" : "justify-start")}>
@@ -407,6 +434,7 @@ type RoomGroupChatProps = {
   readonly onReply?: (reply: RoomReply) => boolean;
   readonly findStepRef?: Ref<(delta: 1 | -1) => void> | undefined;
   readonly onFindClose?: (() => void) | undefined;
+  readonly unconfirmedHandles?: readonly string[] | undefined;
   readonly background?: boolean | undefined;
   readonly messages?:
     | ReadonlyArray<
@@ -453,6 +481,7 @@ function RoomConversation(props: RoomGroupChatProps) {
   const positioned = useRef(-1);
   const divider = useRef<HTMLDivElement>(null);
   const lastSeenSeqRef = useRef(0);
+  const seenEntryKeysRef = useRef<Set<string>>(new Set());
   const contentRef = useRef<HTMLDivElement | null>(null);
   const contentHeight = useRef(0);
   const lastMarkedReadSeqRef = useRef(detail.room.ownerLastReadSeq);
@@ -485,14 +514,44 @@ function RoomConversation(props: RoomGroupChatProps) {
 
     return reply ? { ...item, text: reply } : item;
   });
-  const board = useAtomValue(taskboardEnvironment.snapshot(environmentId));
+  const envIds = new Set<EnvironmentId>([environmentId]);
+  const seatEnvLabels = new Map<EnvironmentId, string>();
+  for (const seat of detail.seats) {
+    envIds.add(seat.environmentId);
+    if (seat.environmentLabel && !seatEnvLabels.has(seat.environmentId)) {
+      seatEnvLabels.set(seat.environmentId, seat.environmentLabel);
+    }
+  }
+  const boardSnapshots = useAtomValue(roomTaskboardSnapshotsAtom([...envIds].sort().join("\0")));
+  const boardTasks: Array<
+    TaskboardTask & {
+      readonly environmentId: EnvironmentId;
+      readonly environmentLabel?: string | undefined;
+    }
+  > = [];
+  for (const [envId, result] of boardSnapshots) {
+    const snapshot = AsyncResult.getOrElse(result, () => null);
+    if (!snapshot) continue;
+    const envLabel = seatEnvLabels.get(envId);
+    for (const task of snapshot.tasks) {
+      boardTasks.push({
+        ...task,
+        environmentId: envId,
+        ...(envLabel ? { environmentLabel: envLabel } : {}),
+      });
+    }
+  }
+  const storedUnconfirmed = useAtomValue(roomUnconfirmedHandlesFor(environmentId, detail.room.id));
+  const unconfirmedHandles = extractUnconfirmedHandles({
+    unconfirmedHandles: [...(props.unconfirmedHandles ?? []), ...storedUnconfirmed],
+  });
   const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
   const cards = roomLinkCards(
     environmentId,
     history.items,
     detail.seats,
     shells,
-    AsyncResult.getOrElse(board, () => null)?.tasks ?? [],
+    boardTasks,
     useMessages(),
   );
   const days = roomDayBreaks(items, new Date(useNowMinuteMs()));
@@ -528,6 +587,9 @@ function RoomConversation(props: RoomGroupChatProps) {
     if (positioned.current !== generation) {
       positioned.current = generation;
       lastSeenSeqRef.current = detail.latestSeq;
+      for (const entry of detail.entries) {
+        seenEntryKeysRef.current.add(roomEntryCompositeKey(entry.roomId, entry.id));
+      }
       const line = divider.current;
       el.scrollTop = line
         ? el.scrollTop + line.getBoundingClientRect().top - el.getBoundingClientRect().top - 12
@@ -537,16 +599,25 @@ function RoomConversation(props: RoomGroupChatProps) {
       setIsNearBottom(near);
       return;
     }
-    if (detail.latestSeq > lastSeenSeqRef.current) {
+    const hasFreshEntry = detail.entries.some((entry) => {
+      if (entry.seq <= lastSeenSeqRef.current) return false;
+      return !seenEntryKeysRef.current.has(roomEntryCompositeKey(entry.roomId, entry.id));
+    });
+    if (detail.latestSeq > lastSeenSeqRef.current && hasFreshEntry) {
       lastSeenSeqRef.current = detail.latestSeq;
+      for (const entry of detail.entries) {
+        seenEntryKeysRef.current.add(roomEntryCompositeKey(entry.roomId, entry.id));
+      }
       if (isNearBottomRef.current && !find.open) {
         el.scrollTop = el.scrollHeight;
         setHasNewBelow(false);
       } else {
         setHasNewBelow(true);
       }
+    } else if (detail.latestSeq > lastSeenSeqRef.current) {
+      lastSeenSeqRef.current = detail.latestSeq;
     }
-  }, [ready, detail.latestSeq, find.open, generation]);
+  }, [ready, detail.latestSeq, detail.entries, find.open, generation]);
 
   const handleScroll = () => {
     const el = scrollContainerRef.current;
@@ -680,6 +751,26 @@ function RoomConversation(props: RoomGroupChatProps) {
               <T>Resume</T>
             </Button>
           ) : null}
+        </div>
+      ) : null}
+
+      {unconfirmedHandles.length > 0 ? (
+        <div
+          role="status"
+          data-testid="room-chat-unconfirmed-banner"
+          className="mx-1 mb-2 flex items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-foreground"
+        >
+          <span className="min-w-0 flex-1">
+            <T>
+              Delivery unconfirmed for{" "}
+              <Var>
+                <span className="font-medium">
+                  {unconfirmedHandles.map((h) => `@${h}`).join(", ")}
+                </span>
+              </Var>
+              . Paused. Verify receipt before resending.
+            </T>
+          </span>
         </div>
       ) : null}
 
@@ -833,7 +924,7 @@ function RoomConversation(props: RoomGroupChatProps) {
 
 function LinkCard({ card }: { card: RoomLinkCard }) {
   const navigate = useNavigate();
-  const { target, label, status, title } = card;
+  const { target, label, status, title, environmentLabel } = card;
   const Icon = "taskId" in target ? ListTodoIcon : PullRequestGlyph.pullRequest;
   return (
     <button
@@ -863,7 +954,7 @@ function LinkCard({ card }: { card: RoomLinkCard }) {
       <Icon aria-hidden className="size-4 shrink-0 text-primary" />
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap justify-between gap-x-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-          <span>{label}</span>
+          <span>{environmentLabel ? `${label} · ${environmentLabel}` : label}</span>
           <span>{status}</span>
         </span>
         <span className="block truncate text-sm font-medium">{title}</span>

@@ -1,3 +1,4 @@
+import { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
 import {
   CommandId,
   MessageId,
@@ -163,6 +164,7 @@ function existingThreadIdsForCommand(
     case "delegated_task.completion-delivery.dispose":
     case "delegated_task.remote.request":
     case "delegated_task.remote.complete":
+    case "delegated_task.remote.observe":
     case "delegated_task.remote.start":
     case "delegated_task.remote.stop":
       return [command.parentThreadId];
@@ -232,6 +234,7 @@ export interface ThreadManagementWaitInput {
 }
 
 export interface ThreadManagementWaitResult {
+  readonly pendingApprovalRequestIds?: ReadonlyArray<RuntimeRequestId>;
   readonly pendingQuestionRequestIds?: ReadonlyArray<RuntimeRequestId>;
   readonly threadId: ThreadId;
   readonly run: OrchestrationV2Run | null;
@@ -581,6 +584,7 @@ export interface ThreadManagementServiceShape {
     readonly projectId: ProjectId;
     readonly instanceId: ProviderInstanceId;
   }) => Effect.Effect<boolean>;
+  readonly sentMessageId?: Orchestrator.OrchestratorV2Shape["sentMessageId"];
   /** Receipt replays start no work; skip enablement checks with the same command id so settings cannot reject accepted retries. */
   readonly hasReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
   /** Only accepted commands made a message and a run; dispatch replays a rejected one. */
@@ -1604,19 +1608,23 @@ const make = Effect.gen(function* () {
         runs: records.runs,
       };
     });
+    const isApprovalRequestKind = Schema.is(ProviderRequestKind);
     const blockingQuestions = Effect.fnUntraced(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,
     ) {
       const active = runs.filter(
         (run) => !isTerminalRunStatus(run.status) && run.status !== "queued",
       );
-      if (active.length === 0) return [];
+      if (active.length === 0) return { ids: [], approvals: [] };
       const { runtimeRequests } = yield* getProjectThreadRecords(input, ["runtimeRequests"], {
         runtimeRequestStatuses: ["pending"],
       });
       const questions = runtimeRequests.filter(
-        (request) => request.kind === "user_input" && request.responseCapability.type === "live",
+        (request) =>
+          (request.kind === "user_input" || isApprovalRequestKind(request.kind)) &&
+          request.responseCapability.type === "live",
       );
+      const approvals: RuntimeRequestId[] = [];
       const ids: RuntimeRequestId[] = [];
       if (questions.length > 0) {
         const { nodes } = yield* getProjectThreadRecords(input, ["nodes"], {
@@ -1628,10 +1636,11 @@ const make = Effect.gen(function* () {
             .map((node) => node.id),
         );
         for (const question of questions) {
-          if (activeNodes.has(question.nodeId)) ids.push(question.id);
+          if (activeNodes.has(question.nodeId))
+            (isApprovalRequestKind(question.kind) ? approvals : ids).push(question.id);
         }
       }
-      return ids.toSorted();
+      return { ids: ids.toSorted(), approvals: approvals.toSorted() };
     });
     const evaluate = Effect.fn("orchestrationV2.threadManagement.evaluate")(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,
@@ -1643,11 +1652,20 @@ const make = Effect.gen(function* () {
           ? yield* delegatedWorkResult(current.run)
           : undefined;
       if (input.questionCursor !== undefined && !current.held) {
-        const pendingQuestionRequestIds = yield* blockingQuestions(
-          delegated?.runs ?? [current.run],
-        );
-        if (canonicalJsonDigest(pendingQuestionRequestIds) !== input.questionCursor) {
-          return { ...current, settled: true, resultRun: undefined, pendingQuestionRequestIds };
+        const { ids: pendingQuestionRequestIds, approvals: pendingApprovalRequestIds } =
+          yield* blockingQuestions(delegated?.runs ?? [current.run]);
+        if (
+          canonicalJsonDigest(
+            [...pendingQuestionRequestIds, ...pendingApprovalRequestIds].toSorted(),
+          ) !== input.questionCursor
+        ) {
+          return {
+            ...current,
+            settled: true,
+            resultRun: undefined,
+            pendingQuestionRequestIds,
+            pendingApprovalRequestIds,
+          };
         }
       }
       if (!delegated) return { ...current, resultRun: undefined };
@@ -1662,7 +1680,10 @@ const make = Effect.gen(function* () {
       run: current.run,
       timedOut: !current.settled,
       ...("pendingQuestionRequestIds" in current
-        ? { pendingQuestionRequestIds: current.pendingQuestionRequestIds }
+        ? {
+            pendingQuestionRequestIds: current.pendingQuestionRequestIds,
+            pendingApprovalRequestIds: current.pendingApprovalRequestIds,
+          }
         : {}),
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
     });
@@ -2652,6 +2673,7 @@ const make = Effect.gen(function* () {
     assertProviderInstanceEnabled,
     isProviderInstanceEnabledForProject,
     hasReceipt,
+    sentMessageId: orchestrator.sentMessageId,
     hasAcceptedReceipt,
     waitForThread,
     closeAfterRun,

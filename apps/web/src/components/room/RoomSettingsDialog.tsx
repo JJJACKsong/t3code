@@ -14,6 +14,10 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
+import { useVisibleThreadShells } from "../../state/entities";
+import { useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { taskboardEnvironment } from "~/taskboard/taskboardAtoms";
 import { roomsEnvironment } from "../../state/rooms";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -50,6 +54,117 @@ function inferRoomPreset(
   return "standard";
 }
 
+function DirectorTransfer({
+  environmentId,
+  detail,
+  onDone,
+  busy,
+  setBusy,
+}: {
+  environmentId: EnvironmentId;
+  detail: ProjectRoomSnapshot;
+  onDone: () => void;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+}) {
+  const gt = useGT();
+  const { room, seats } = detail;
+  const lead = seats.find((seat) => seat.seatId === room.leadSeatId);
+  const options = useVisibleThreadShells(true)
+    .filter(
+      (thread) =>
+        thread.environmentId === environmentId &&
+        thread.projectId === room.projectId &&
+        thread.lineage.parentThreadId === null &&
+        thread.worktreePath === lead?.worktreePath &&
+        !seats.some((seat) => seat.threadId === thread.id && seat.environmentId === environmentId),
+    )
+    .map((thread) => ({ value: thread.id, label: thread.title + " · " + thread.id.slice(-6) }));
+  const [selected, setSelected] = useState("");
+  const target = options.find((option) => option.value === selected);
+  const update = useAtomCommand(roomsEnvironment.updateSeat, { reportFailure: true });
+  const board = useAtomValue(taskboardEnvironment.snapshot(environmentId));
+  const cards = AsyncResult.getOrElse(board, () => null)?.tasks.filter(
+    (task) => task.currentThreadId === room.leadThreadId && task.status !== "done",
+  );
+  if (!lead) return null;
+  const transfer = () => {
+    if (!target || busy) return;
+    setBusy(true);
+    void update({
+      environmentId,
+      input: {
+        roomId: room.id,
+        seatId: lead.seatId,
+        takeover: {
+          expectedDirectoryVersion: room.directoryVersion,
+          expectedThreadId: room.leadThreadId,
+          threadId: target.value,
+        },
+      },
+    }).then((result) => {
+      setBusy(false);
+      if (result._tag === "Failure") return;
+      if (result.value.room.leadThreadId !== target.value) {
+        toastManager.add({
+          type: "error",
+          title: gt`Update the room server before transferring control`,
+        });
+        return;
+      }
+      toastManager.add({ type: "info", title: gt`Director transferred` });
+      onDone();
+    });
+  };
+  return (
+    <div className="space-y-2 rounded-md border p-3 text-xs">
+      <div className="font-medium">{lead.threadTitle}</div>
+      <p className="text-muted-foreground">
+        <T>
+          Choose an idle conversation in this workspace. Its Director takes over locally claimed
+          open tasks. Workers keep running. The former Director loses control.
+        </T>
+      </p>
+      {room.whiteboard && <p className="line-clamp-3 whitespace-pre-wrap">{room.whiteboard}</p>}
+      {lead.handoffCard && (
+        <p className="line-clamp-3">
+          {lead.handoffCard.completedAndDecisions} {lead.handoffCard.inProgressAndBlockers}
+        </p>
+      )}
+      {cards?.slice(0, 5).map((task) => (
+        <div key={task.id} className="truncate">
+          #{task.id} {task.title} · {task.status}
+        </div>
+      ))}
+      {lead.pendingRequestCount > 0 && (
+        <p>
+          <T>Resolve the Director's pending requests first.</T>
+        </p>
+      )}
+      <RoomSelect
+        label={gt`New Director`}
+        placeholder={
+          options.length
+            ? gt`Choose a conversation`
+            : gt`Create another conversation in this workspace first`
+        }
+        options={options}
+        value={target?.value ?? ""}
+        onValueChange={setSelected}
+        disabled={busy || !options.length}
+      />
+      <Button
+        size="sm"
+        type="button"
+        disabled={busy || !target || lead.pendingRequestCount > 0}
+        onClick={transfer}
+      >
+        <T>Confirm transfer</T>
+      </Button>
+    </div>
+  );
+}
+
 function RoomSettingsForm(props: {
   readonly onOpenChange: (open: boolean) => void;
   readonly environmentId: EnvironmentId;
@@ -64,6 +179,7 @@ function RoomSettingsForm(props: {
   const leadSeat = detail.seats.find((seat) => seat.seatId === detail.room.leadSeatId) ?? null;
   const currentPolicy = detail.room.contextPolicy ?? null;
 
+  const [transferring, setTransferring] = useState(false);
   const [title, setTitle] = useState(detail.room.title);
   const [rules, setRules] = useState(detail.room.rules);
   const [preset, setPreset] = useState<RoomPreset>(() => inferRoomPreset(detail, leadSeat));
@@ -200,6 +316,30 @@ function RoomSettingsForm(props: {
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
+        {!disabled && detail.room.archivedAt === null && (
+          <div className="mb-3">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              aria-expanded={transferring}
+              onClick={() => setTransferring(!transferring)}
+            >
+              <T>Change Director</T>
+            </Button>
+            {transferring && (
+              <DirectorTransfer
+                key={detail.room.directoryVersion}
+                environmentId={environmentId}
+                detail={detail}
+                busy={busy}
+                setBusy={setBusy}
+                onDone={() => onOpenChange(false)}
+              />
+            )}
+          </div>
+        )}
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-3">
             <label className="flex flex-col gap-1 text-xs">

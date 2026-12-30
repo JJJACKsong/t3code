@@ -189,6 +189,7 @@ import {
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as Rooms from "../room/RoomService.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
@@ -2211,6 +2212,16 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const inheritedRemoteTask = Effect.fn("OrchestratorMcpService.inheritedRemoteTask")(function* (
+    scope: McpThreadInvocationScope,
+    taskId: NodeId,
+  ) {
+    const rooms = yield* Effect.serviceOption(Rooms.RoomService);
+    if (Option.isNone(rooms)) return null;
+    return yield* rooms.value
+      .inheritedRemoteTask(scope.environmentId, scope.thread.threadId, taskId)
+      .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
+  });
   const readTask = Effect.fn("OrchestratorMcpService.readTask")(function* (
     scope: McpThreadInvocationScope,
     taskId: NodeId,
@@ -2226,6 +2237,9 @@ const make = Effect.gen(function* () {
         candidate.threadId === scope.thread.threadId,
     );
     if (task === undefined || (task.childThreadId === null && task.remoteChild === undefined)) {
+      const inherited = yield* inheritedRemoteTask(scope, taskId);
+      if (inherited)
+        return yield* readRemoteTask(scope, inherited, waitTimedOut, acknowledgeTerminal);
       return yield* taskNotFound(scope, taskId);
     }
     if (task.childThreadId === null) {
@@ -2543,9 +2557,25 @@ const make = Effect.gen(function* () {
             task.status === "interrupted"
           ? task.status
           : "completed";
+    // A local cancellation settles delivery, not the provider. Only explicit reads
+    // probe the original run. A later turn on the same thread is unrelated.
+    let summary = task.result;
+    if (acknowledgeTerminal && (status === "cancelled" || status === "interrupted")) {
+      const observed = yield* remoteDelegation
+        .runStatus(scope, task)
+        .pipe(Effect.timeoutOption(Duration.seconds(2)), Effect.map(Option.getOrNull));
+      const confirmation =
+        observed === "interrupted" || observed === "cancelled"
+          ? "Remote run confirmed stopped."
+          : observed === null
+            ? "Remote stop unconfirmed."
+            : `Remote run status: ${observed}. Stop unconfirmed.`;
+      summary = [summary, confirmation].filter(Boolean).join(" ");
+    }
     const terminal = isTerminalTaskStatus(status);
     if (
       acknowledgeTerminal &&
+      task.threadId === scope.thread.threadId &&
       terminal &&
       task.completionDelivery?.state !== "acknowledged" &&
       (task.completionDelivery?.state !== "disposed" || task.completionDelivery.sharedRemoteResult)
@@ -2596,7 +2626,7 @@ const make = Effect.gen(function* () {
       model: task.model,
       executedModel: task.executedModel ?? null,
       options: task.modelSelection?.options ?? [],
-      summary: task.result,
+      summary,
       resultContextTransferId: null,
       latestTerminalRunId: null,
       latestTerminalStatus: terminal
@@ -3408,6 +3438,8 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+      if (remoteDelegation.guardBoard)
+        yield* remoteDelegation.guardBoard(input.taskboardTaskId, input.taskboardRevision);
       const targetProjectId = input.target?.projectId ?? parent.thread.projectId;
       const otherProject =
         targetProjectId === parent.thread.projectId
@@ -3654,7 +3686,21 @@ const make = Effect.gen(function* () {
             task.remoteChild !== undefined,
         );
         if (remoteTask === undefined) {
-          return yield* taskNotFound(scope, input.taskId);
+          const inherited = yield* inheritedRemoteTask(scope, input.taskId);
+          if (!inherited) return yield* taskNotFound(scope, input.taskId);
+          // A completed inherited task may share its peer thread with subsequent work.
+          // Do not send a thread-wide stop for an already settled delegation.
+          if (inherited.result !== null)
+            return {
+              taskId: input.taskId,
+              status:
+                inherited.status === "failed" ||
+                inherited.status === "cancelled" ||
+                inherited.status === "interrupted"
+                  ? inherited.status
+                  : ("completed" as const),
+            };
+          return yield* remoteDelegation.cancel(scope, inherited, input);
         }
         return yield* remoteDelegation.cancel(scope, remoteTask, input);
       }
@@ -4546,6 +4592,34 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.mapError(threadManagementFailure))).runtimeRequests
         : [];
+      // Piggyback on the existing long wait. Never send the full plan, commands or tool output.
+      let currentStep: string | undefined;
+      if (
+        scope.client?.linked &&
+        input.untilDelegatedWorkSettled &&
+        result.run &&
+        (result.timedOut || result.pendingQuestionRequestIds !== undefined) &&
+        (status === "running" ||
+          status === "waiting" ||
+          result.pendingQuestionRequestIds?.length ||
+          result.pendingApprovalRequestIds?.length)
+      ) {
+        const plan = yield* threadManagement
+          .getThreadRecords(input.threadId, ["plans"], { currentStepRunId: result.run.id })
+          .pipe(
+            Effect.map((records) => records.plans?.[0]),
+            Effect.orElseSucceed(() => undefined),
+          );
+        if (
+          plan?.kind === "todo_list" &&
+          plan.status === "active" &&
+          (plan.reportedByRunId ?? plan.runId) === result.run.id
+        ) {
+          const index = plan.steps.findIndex((step) => step.status === "running");
+          if (index >= 0)
+            currentStep = `${index + 1}/${plan.steps.length} ${plan.steps[index]!.text.slice(0, 240)}`;
+        }
+      }
       const wakesCaller =
         ownedTask &&
         !childRequests.some(
@@ -4554,10 +4628,16 @@ const make = Effect.gen(function* () {
       return {
         threadId: input.threadId,
         runId: result.run?.id ?? null,
+        ...(currentStep ? { currentStep } : {}),
         status,
         ...(result.pendingQuestionRequestIds === undefined
           ? {}
-          : { pendingQuestionRequestIds: result.pendingQuestionRequestIds }),
+          : {
+              pendingQuestionRequestIds: result.pendingQuestionRequestIds,
+              ...(result.pendingApprovalRequestIds?.length
+                ? { pendingApprovalRequestIds: result.pendingApprovalRequestIds }
+                : {}),
+            }),
         timedOut: result.timedOut,
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined

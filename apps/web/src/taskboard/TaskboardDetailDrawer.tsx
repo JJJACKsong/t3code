@@ -50,8 +50,13 @@ import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { cn } from "~/lib/utils";
-import { buildTaskRelayPrompt, isSafeHttpUrl } from "@t3tools/client-runtime/taskboard";
+import { cn, randomUUID } from "~/lib/utils";
+import {
+  buildTaskRelayPrompt,
+  isSafeHttpUrl,
+  isTaskboardRevisionConflictError,
+  summarizeRemoteWorkAttempts,
+} from "@t3tools/client-runtime/taskboard";
 import {
   clearSubmittedTaskDraftOverrides,
   clearTaskDraftOverrides,
@@ -80,7 +85,7 @@ interface TaskboardDetailDrawerProps extends CanvasOptions {
     events: ReadonlyArray<TaskboardEvent>,
     links?: ReadonlyArray<TaskboardLinkedTask>,
   ) => void;
-  readonly onNavigateThread: (threadId: string, envId?: string) => void;
+  readonly onNavigateThread: (threadId: string, envId?: string, linkedLabel?: string) => void;
 }
 
 const STATUS_OPTIONS: ReadonlyArray<{
@@ -241,7 +246,7 @@ function TaskboardDetailDrawerContent({
     events: ReadonlyArray<TaskboardEvent>,
     links?: ReadonlyArray<TaskboardLinkedTask>,
   ) => void;
-  readonly onNavigateThread: (threadId: string, envId?: string) => void;
+  readonly onNavigateThread: (threadId: string, envId?: string, linkedLabel?: string) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -261,10 +266,17 @@ function TaskboardDetailDrawerContent({
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [closeFormOpen, setCloseFormOpen] = useState(false);
   const [parkFormOpen, setParkFormOpen] = useState(false);
+  const [reworkFormOpen, setReworkFormOpen] = useState(false);
+  const [reworkMessage, setReworkMessage] = useState("");
 
   const [appendMode, setAppendMode] = useState<"note" | "commit">("note");
   const [appendMessage, setAppendMessage] = useState("");
   const [appendSha, setAppendSha] = useState("");
+  const [pendingNoteRequestId, setPendingNoteRequestId] = useState<string | null>(null);
+  const [pendingCommitRequestId, setPendingCommitRequestId] = useState<string | null>(null);
+  const [pendingCloseRequestId, setPendingCloseRequestId] = useState<string | null>(null);
+  const [pendingReworkRequestId, setPendingReworkRequestId] = useState<string | null>(null);
+  const remoteAttempts = summarizeRemoteWorkAttempts(detail.remoteWork);
   const [newLinkKind, setNewLinkKind] = useState<TaskboardLinkKind>("depends_on");
   const [newLinkTargetId, setNewLinkTargetId] = useState<string>(NO_LINK_TARGET_VALUE);
   const [inFlightMutations, setInFlightMutations] = useState(0);
@@ -338,7 +350,9 @@ function TaskboardDetailDrawerContent({
         const err = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
-          title: thrownErrorMessage(err, m) ?? m(msg`Task update failed`),
+          title: isTaskboardRevisionConflictError(err)
+            ? gt`This task changed elsewhere. Refresh and review before retrying.`
+            : (thrownErrorMessage(err, m) ?? m(msg`Task update failed`)),
         });
       }
       return false;
@@ -361,6 +375,7 @@ function TaskboardDetailDrawerContent({
     const ok = await runMutation(taskboardEnvironment.update, {
       id: task.id,
       title: trimmed,
+      ...(detail.revision !== undefined ? { expectedRevision: detail.revision } : {}),
       actor: "user",
       envId: environmentId,
     });
@@ -375,6 +390,7 @@ function TaskboardDetailDrawerContent({
     const ok = await runMutation(taskboardEnvironment.update, {
       id: task.id,
       ...patch,
+      ...(detail.revision !== undefined ? { expectedRevision: detail.revision } : {}),
       actor: "user",
       envId: environmentId,
     });
@@ -392,6 +408,7 @@ function TaskboardDetailDrawerContent({
     const ok = await runMutation(taskboardEnvironment.update, {
       id: task.id,
       description: submittedDescription,
+      ...(detail.revision !== undefined ? { expectedRevision: detail.revision } : {}),
       actor: "user",
       envId: environmentId,
     });
@@ -448,14 +465,20 @@ function TaskboardDetailDrawerContent({
 
   const handleSubmitClose = async (event: FormEvent) => {
     event.preventDefault();
-    if (readOnly) return;
+    if (readOnly || busyAction) return;
     const submittedSummary = drafts.closeSummary;
     const submittedPrUrl = drafts.closePrUrl;
     const submittedCommit = drafts.closeCommit;
     if (!submittedSummary.trim()) return;
+    const clientRequestId = pendingCloseRequestId ?? randomUUID();
+    if (!pendingCloseRequestId) setPendingCloseRequestId(clientRequestId);
+    const threadId = task.currentThreadId.trim();
     const ok = await runMutation(taskboardEnvironment.close, {
       id: task.id,
       summary: submittedSummary.trim(),
+      clientRequestId,
+      expectedCurrentThreadId: task.status === "done" ? "" : threadId,
+      ...(detail.revision !== undefined ? { expectedRevision: detail.revision } : {}),
       ...(submittedPrUrl.trim() ? { prUrl: submittedPrUrl.trim() } : {}),
       ...(submittedCommit.trim() ? { commitSha: submittedCommit.trim() } : {}),
       actor: "user",
@@ -467,7 +490,34 @@ function TaskboardDetailDrawerContent({
         closePrUrl: submittedPrUrl,
         closeCommit: submittedCommit,
       });
+      setPendingCloseRequestId(null);
       setCloseFormOpen(false);
+    }
+  };
+
+  const handleSubmitRework = async (event: FormEvent) => {
+    event.preventDefault();
+    if (readOnly || busyAction) return;
+    const text = reworkMessage.trim();
+    if (!text) return;
+    const clientRequestId = pendingReworkRequestId ?? randomUUID();
+    if (!pendingReworkRequestId) setPendingReworkRequestId(clientRequestId);
+    const ok = await runMutation(taskboardEnvironment.note, {
+      id: task.id,
+      message: gt`[Rework requested] ${{ text }}`,
+      clientRequestId,
+      ...(detail.revision !== undefined ? { expectedRevision: detail.revision } : {}),
+      actor: "user",
+      envId: taskEnvId,
+    });
+    if (ok) {
+      setReworkMessage("");
+      setPendingReworkRequestId(null);
+      setReworkFormOpen(false);
+      toastManager.add({
+        type: "info",
+        title: gt`Rework request recorded. Open the linked thread or copy prompt to dispatch.`,
+      });
     }
   };
 
@@ -493,27 +543,39 @@ function TaskboardDetailDrawerContent({
 
   const handleAppendSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (readOnly) return;
+    if (readOnly || busyAction) return;
     const text = appendMessage.trim();
     if (!text) return;
-    const ok =
-      appendMode === "commit"
-        ? await runMutation(taskboardEnvironment.commit, {
-            id: task.id,
-            message: text,
-            ...(appendSha.trim() ? { commitSha: appendSha.trim() } : {}),
-            actor: "user",
-            envId: taskEnvId,
-          })
-        : await runMutation(taskboardEnvironment.note, {
-            id: task.id,
-            message: text,
-            actor: "user",
-            envId: taskEnvId,
-          });
+    const isCommit = appendMode === "commit";
+    const existingId = isCommit ? pendingCommitRequestId : pendingNoteRequestId;
+    const clientRequestId = existingId ?? randomUUID();
+    if (!existingId) {
+      if (isCommit) setPendingCommitRequestId(clientRequestId);
+      else setPendingNoteRequestId(clientRequestId);
+    }
+    const ok = isCommit
+      ? await runMutation(taskboardEnvironment.commit, {
+          id: task.id,
+          message: text,
+          clientRequestId,
+          ...(detail.revision !== undefined ? { expectedRevision: detail.revision } : {}),
+          ...(appendSha.trim() ? { commitSha: appendSha.trim() } : {}),
+          actor: "user",
+          envId: taskEnvId,
+        })
+      : await runMutation(taskboardEnvironment.note, {
+          id: task.id,
+          message: text,
+          clientRequestId,
+          ...(detail.revision !== undefined ? { expectedRevision: detail.revision } : {}),
+          actor: "user",
+          envId: taskEnvId,
+        });
     if (ok) {
       setAppendMessage("");
       setAppendSha("");
+      if (isCommit) setPendingCommitRequestId(null);
+      else setPendingNoteRequestId(null);
     }
   };
 
@@ -819,6 +881,102 @@ function TaskboardDetailDrawerContent({
           </section>
         ) : null}
 
+        {/* Explicit acceptance & rework review bar */}
+        {!readOnly &&
+        task.status !== "done" &&
+        (remoteAttempts.latest || task.status === "doing") ? (
+          <section
+            data-testid="taskboard-review-actions"
+            className="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 px-3.5 py-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
+          >
+            <div className="min-w-0 text-xs leading-relaxed text-muted-foreground sm:min-w-44 sm:flex-1">
+              {remoteAttempts.unstoppedCount > 0 || remoteAttempts.pendingRequestCount > 0 ? (
+                <span className="font-medium text-warning-foreground">
+                  <T>
+                    Check remote state before accepting (<Var>{remoteAttempts.unstoppedCount}</Var>{" "}
+                    unstopped, <Var>{remoteAttempts.pendingRequestCount}</Var> pending requests).
+                  </T>
+                </span>
+              ) : (
+                <T>Explicit acceptance required before moving to Done.</T>
+              )}
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+              <Button
+                type="button"
+                size="compact"
+                variant="outline"
+                disabled={busyAction}
+                onClick={() => {
+                  setCloseFormOpen(false);
+                  setParkFormOpen(false);
+                  setReworkFormOpen((open) => !open);
+                }}
+              >
+                <T>Request rework</T>
+              </Button>
+              <Button
+                type="button"
+                size="compact"
+                variant="default"
+                disabled={busyAction}
+                onClick={() => {
+                  setParkFormOpen(false);
+                  setReworkFormOpen(false);
+                  setCloseFormOpen(true);
+                }}
+              >
+                <CheckCircle2Icon />
+                <span>
+                  <T>Accept & close</T>
+                </span>
+              </Button>
+            </div>
+          </section>
+        ) : null}
+
+        {/* Inline Rework Form */}
+        {reworkFormOpen && !readOnly ? (
+          <form
+            data-testid="taskboard-rework-form"
+            onSubmit={(event) => void handleSubmitRework(event)}
+            className="flex flex-col gap-2.5 rounded-lg border border-warning/30 bg-card p-3.5"
+          >
+            <h3 className="text-xs font-semibold text-warning-foreground">
+              <T>Request rework</T>
+            </h3>
+            <Textarea
+              rows={2}
+              required
+              autoFocus
+              value={reworkMessage}
+              onChange={(event) => {
+                setReworkMessage(event.target.value);
+                setPendingReworkRequestId(null);
+              }}
+              placeholder={gt`Describe required changes before acceptance…`}
+              aria-label={gt`Rework details`}
+            />
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setReworkFormOpen(false);
+                  setReworkMessage("");
+                  setPendingReworkRequestId(null);
+                }}
+              >
+                <T>Cancel</T>
+              </Button>
+              <Button type="submit" size="sm" disabled={busyAction || !reworkMessage.trim()}>
+                <T>Submit rework note</T>
+              </Button>
+            </div>
+          </form>
+        ) : null}
+
         {/* Inline Close Form */}
         {closeFormOpen ? (
           <form
@@ -834,9 +992,10 @@ function TaskboardDetailDrawerContent({
               required
               autoFocus
               value={drafts.closeSummary}
-              onChange={(event) =>
-                setDraftField("closeSummary", event.target.value, task.closeSummary)
-              }
+              onChange={(event) => {
+                setDraftField("closeSummary", event.target.value, task.closeSummary);
+                setPendingCloseRequestId(null);
+              }}
               placeholder={gt`Completion summary (required)…`}
               aria-label={gt`Completion summary`}
             />
@@ -845,7 +1004,10 @@ function TaskboardDetailDrawerContent({
                 type="text"
                 size="sm"
                 value={drafts.closePrUrl}
-                onChange={(event) => setDraftField("closePrUrl", event.target.value, task.prUrl)}
+                onChange={(event) => {
+                  setDraftField("closePrUrl", event.target.value, task.prUrl);
+                  setPendingCloseRequestId(null);
+                }}
                 placeholder={gt`PR URL (optional)`}
                 aria-label={gt`PR URL`}
               />
@@ -854,9 +1016,10 @@ function TaskboardDetailDrawerContent({
                 size="sm"
                 font="mono"
                 value={drafts.closeCommit}
-                onChange={(event) =>
-                  setDraftField("closeCommit", event.target.value, task.closeCommit)
-                }
+                onChange={(event) => {
+                  setDraftField("closeCommit", event.target.value, task.closeCommit);
+                  setPendingCloseRequestId(null);
+                }}
                 placeholder={gt`Commit SHA (optional)`}
                 aria-label={gt`Commit SHA`}
               />
@@ -1351,6 +1514,7 @@ function TaskboardDetailDrawerContent({
             </T>
           </h3>
           <TaskboardTimeline
+            remoteWork={detail.remoteWork}
             task={task}
             events={events}
             environmentId={taskEnvId}
@@ -1420,7 +1584,11 @@ function TaskboardDetailDrawerContent({
                 }
               }}
               value={appendMessage}
-              onChange={(event) => setAppendMessage(event.target.value)}
+              onChange={(event) => {
+                setAppendMessage(event.target.value);
+                if (appendMode === "commit") setPendingCommitRequestId(null);
+                else setPendingNoteRequestId(null);
+              }}
               placeholder={
                 appendMode === "commit" ? gt`Commit message or summary…` : gt`Add progress note…`
               }

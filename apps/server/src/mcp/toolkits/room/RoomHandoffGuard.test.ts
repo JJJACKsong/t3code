@@ -200,6 +200,22 @@ it.effect("restricts t3_room_handoff_seat to the room lead", () =>
       expect("launch" in cleanResolved).toBe(true);
       expect("launch" in seatResolved).toBe(false);
       expect("thread" in seatResolved).toBe(true);
+      const successor = ThreadId.make("thread:successor");
+      const current = (yield* roomStore.getRoom(room.id))!;
+      yield* roomStore.transferDirector({
+        roomId: room.id,
+        seatId: room.leadSeatId,
+        expectedDirectoryVersion: current.directoryVersion,
+        expectedThreadId: LEAD_THREAD,
+        environmentId: ENV_ID,
+        threadId: successor,
+        title: "Successor",
+        now: NOW,
+        joinedEventSequence: 3,
+      });
+      expect((yield* invoke(LEAD_THREAD)).result).toMatchObject({ code: "capability_denied" });
+      expect((yield* invoke(successor)).result).toMatchObject({ targetHandle: "worker" });
+      expect(handoffCalls).toHaveLength(2);
     } finally {
       db.close();
     }
@@ -286,6 +302,7 @@ it.effect(
             getThreadRecords: () => Effect.succeed(null),
           } as never),
           Layer.succeed(RoomService, {
+            directorWork: () => Effect.succeed("#96 doing"),
             getRoom: (input: { readonly roomId: typeof room.id }) =>
               Effect.gen(function* () {
                 const current = yield* roomStore.getRoom(input.roomId);
@@ -391,6 +408,26 @@ it.effect(
         expect(allowedSelfCard.isFailure).toBe(false);
         expect(updateSeatCalls).toHaveLength(1);
 
+        const workerBrief = yield* callTool("t3_room_read", SEAT_THREAD, { brief: true });
+        expect(workerBrief.result).toMatchObject({
+          whiteboard: "",
+          handoffCard: null,
+          entries: [],
+          seats: expect.arrayContaining([
+            expect.objectContaining({
+              environmentId: ENV_ID,
+              projectTitle: "repo-a",
+              targetProjectId: PROJECT_ID,
+            }),
+          ]),
+        });
+        expect(workerBrief.result).not.toHaveProperty("directorWork");
+        const leadBrief = yield* callTool("t3_room_read", LEAD_THREAD, { brief: true });
+        expect(leadBrief.result).toMatchObject({
+          directorWork: "#96 doing",
+          whiteboard: "",
+          entries: [],
+        });
         const readRes = yield* callTool("t3_room_read", SEAT_THREAD, {});
         expect(readRes.result).toMatchObject({
           roomId: room.id,

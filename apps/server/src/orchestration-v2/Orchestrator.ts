@@ -1,3 +1,4 @@
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import { graphemeSegmenter } from "@t3tools/shared/graphemes";
 
 import {
@@ -171,6 +172,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as RoomStore from "../room/RoomStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
@@ -620,6 +622,10 @@ export interface OrchestratorV2Shape {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
   }) => Effect.Effect<OrchestrationV2TurnItem | null, OrchestratorV2Error>;
+  readonly sentMessageId?: (
+    commandId: CommandId,
+    threadId: ThreadId,
+  ) => Effect.Effect<string | undefined>;
   readonly getThreadRecords: <K extends ProjectionRecordField>(
     threadId: ThreadId,
     fields: ReadonlyArray<K>,
@@ -897,6 +903,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "delegated_task.request":
     case "delegated_task.remote.request":
     case "delegated_task.remote.complete":
+    case "delegated_task.remote.observe":
     case "delegated_task.remote.start":
     case "delegated_task.remote.stop":
     case "delegated_task.wake-policy":
@@ -2041,6 +2048,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const commandReceipts = yield* CommandReceiptStoreV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const roomStore = yield* Effect.serviceOption(RoomStore.RoomStore);
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
@@ -4828,10 +4836,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const emitEvent = emit(events, command);
     let completed = task;
+    // The room observer routes the receipt to the successor. Keep the original
+    // task row for reconciliation, but never queue a second turn on its retired parent.
+    if (
+      task.completionDelivery?.state !== "disposed" &&
+      task.taskboardTaskId !== undefined &&
+      task.taskboardEnvironmentId !== undefined &&
+      Option.isSome(roomStore) &&
+      (yield* roomStore.value
+        .retiredDirector(task.taskboardEnvironmentId, task.threadId, task.taskboardTaskId)
+        .pipe(mapDispatchError(command))) !== null
+    ) {
+      completed = { ...task, completionDelivery: { state: "disposed", observedByRunId: null } };
+    }
     let deliveryEvents: ReturnType<typeof delegatedCompletionPlanEvents> = [];
     // The interrupted wake's terminal event reserves pending results in its own run.
     // A sibling from another run needs its own delivery in this same transaction.
-    if (task.completionDelivery?.state !== "disposed" && task.runId !== interruptedParentRunId) {
+    if (
+      completed.completionDelivery?.state !== "disposed" &&
+      task.runId !== interruptedParentRunId
+    ) {
       const { parentRun, ...records } = yield* readDelegatedCompletionPlanRecords(
         task.threadId,
         task,
@@ -12021,6 +12045,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: null,
         childThreadId,
         nativeTaskRef: null,
+        taskboardRevision: command.taskboardRevision,
         taskboardTaskId: command.taskboardTaskId,
         taskboardEnvironmentId: command.taskboardEnvironmentId,
         recoveryCount: command.recoveryCount,
@@ -12729,6 +12754,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         childThreadId: null,
         remoteChild: command.remoteChild,
         nativeTaskRef: null,
+        taskboardRevision: command.taskboardRevision,
         taskboardTaskId: command.taskboardTaskId,
         taskboardEnvironmentId: command.taskboardEnvironmentId,
         recoveryCount: command.recoveryCount,
@@ -19851,6 +19877,53 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "delegated_task.remote.complete":
         yield* dispatchRemoteDelegatedTaskComplete(command, events);
         break;
+      case "delegated_task.remote.observe": {
+        const {
+          subagents: [task],
+        } = yield* projectionStore
+          .getThreadRecords(command.parentThreadId, ["subagents"], {
+            subagentIds: [command.taskId],
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
+            ),
+          );
+        if (
+          !task?.remoteChild ||
+          task.taskboardTaskId === undefined ||
+          task.result !== null ||
+          (canonicalJsonDigest(task.remoteChild.pendingRequests ?? []) ===
+            canonicalJsonDigest(command.pendingRequests ?? []) &&
+            (task.remoteChild.waitingForInput ?? false) === command.waitingForInput &&
+            (task.progress ?? "") === command.progress)
+        )
+          break;
+        const now = yield* DateTime.now;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "subagent.updated",
+          threadId: command.parentThreadId,
+          nodeId: task.id,
+          driver: task.driver,
+          ...(task.runId === null ? {} : { runId: task.runId }),
+          occurredAt: now,
+          payload: {
+            ...task,
+            remoteChild: {
+              ...task.remoteChild,
+              waitingForInput: command.waitingForInput,
+              pendingRequests: command.pendingRequests,
+            },
+            progress: command.progress,
+            updatedAt: now,
+          },
+        });
+        break;
+      }
       case "delegated_task.remote.start":
         yield* dispatchRemoteDelegatedTaskStart(command, events);
         break;
@@ -21558,6 +21631,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         );
     }),
+    sentMessageId: Effect.fn("OrchestratorV2.sentMessageId")((commandId, threadId) =>
+      eventSink.readByCommandId({ commandId }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "message.updated" &&
+            event.threadId === threadId &&
+            event.payload.role === "user",
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrUndefined),
+        Effect.map((row) =>
+          row?.event.type === "message.updated" ? row.event.payload.id : undefined,
+        ),
+        Effect.orElseSucceed(() => undefined),
+      ),
+    ),
     getThreadRecords: Effect.fn("OrchestratorV2.getThreadRecords")(
       function (threadId, fields, filter) {
         return projectionStore

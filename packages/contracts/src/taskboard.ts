@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
-import { EnvironmentId } from "./baseSchemas.ts";
+import { EnvironmentId, ThreadId, NodeId, RunId } from "./baseSchemas.ts";
 import { EnvironmentAuthorizationError } from "./auth.ts";
 
 export const TaskboardStatus = Schema.Literals(["todo", "doing", "parked", "done"]);
@@ -112,7 +112,42 @@ export const TaskboardSnapshot = Schema.Struct({
   repos: Schema.Array(Schema.String),
 });
 export type TaskboardSnapshot = typeof TaskboardSnapshot.Type;
+/** Last observations from the owning thread, never instructions for a new agent. */
+export const TaskboardRemoteWork = Schema.Struct({
+  startedAt: Schema.optional(Schema.String),
+  completedAt: Schema.optional(Schema.String),
+  stoppedThere: Schema.optional(Schema.Boolean),
+  pendingRequests: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        kind: Schema.Literals(["approval", "user_input"]),
+        requestId: Schema.String,
+      }),
+    ),
+  ),
+  id: NodeId,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  runId: Schema.optional(RunId),
+  label: Schema.String,
+  status: Schema.Literals([
+    "pending",
+    "running",
+    "waiting",
+    "completed",
+    "failed",
+    "cancelled",
+    "interrupted",
+    "idle",
+  ]),
+  summary: Schema.String,
+  updatedAt: Schema.String,
+});
+export type TaskboardRemoteWork = typeof TaskboardRemoteWork.Type;
 export const TaskboardDetail = Schema.Struct({
+  revision: Schema.optional(Schema.Number),
+  /** In flight first, then newest start first across current and former Directors. */
+  remoteWork: Schema.optional(Schema.Array(TaskboardRemoteWork)),
   task: TaskboardTask,
   events: Schema.Array(TaskboardEvent),
   links: Schema.Array(TaskboardLinkedTask).pipe(
@@ -141,6 +176,7 @@ export const TaskboardEventContext = Schema.Struct({
 });
 export type TaskboardEventContext = typeof TaskboardEventContext.Type;
 export const TaskboardCreateInput = Schema.Struct({
+  clientRequestId: Schema.optional(RequiredText),
   targetEnvironmentId: Schema.optional(EnvironmentId),
   ...TaskboardEventContext.fields,
   title: RequiredText,
@@ -153,6 +189,8 @@ export const TaskboardCreateInput = Schema.Struct({
 });
 export type TaskboardCreateInput = typeof TaskboardCreateInput.Type;
 export const TaskboardUpdateInput = Schema.Struct({
+  clientRequestId: Schema.optional(RequiredText),
+  expectedRevision: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   ...TaskboardRef.fields,
   ...TaskboardEventContext.fields,
   title: Schema.optional(RequiredText),
@@ -186,6 +224,8 @@ export const TaskboardClaimInput = Schema.Struct({
 });
 export type TaskboardClaimInput = typeof TaskboardClaimInput.Type;
 export const TaskboardNoteInput = Schema.Struct({
+  clientRequestId: Schema.optional(RequiredText),
+  expectedRevision: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   ...TaskboardRef.fields,
   ...TaskboardEventContext.fields,
   message: RequiredText,
@@ -207,6 +247,8 @@ export const TaskboardParkInput = Schema.Struct({
 });
 export type TaskboardParkInput = typeof TaskboardParkInput.Type;
 export const TaskboardCloseInput = Schema.Struct({
+  clientRequestId: Schema.optional(RequiredText),
+  expectedRevision: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   ...TaskboardRef.fields,
   ...TaskboardEventContext.fields,
   summary: RequiredText,
@@ -231,6 +273,7 @@ export class TaskboardError extends Schema.TaggedError<TaskboardError>()("Taskbo
   reason: Schema.Literals([
     "not_found",
     "invalid_input",
+    "revision_conflict",
     "storage",
     "forbidden",
     "unsupported_remote_operation",
@@ -239,6 +282,8 @@ export class TaskboardError extends Schema.TaggedError<TaskboardError>()("Taskbo
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
+    if (this.reason === "revision_conflict")
+      return "Taskboard revision conflict. Refresh before retrying.";
     if (this.reason === "forbidden") return "Taskboard access denied.";
     if (this.reason === "unsupported_remote_operation")
       return "This taskboard operation is only available locally.";

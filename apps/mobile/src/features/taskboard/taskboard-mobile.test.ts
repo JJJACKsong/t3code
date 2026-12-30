@@ -19,9 +19,12 @@ import {
 import {
   buildMobileTaskboardSections,
   canTransitionTaskStatus,
+  closeTaskInput,
   computeActiveRepoCounts,
   filterAndSortDoneTasks,
   markDoneInput,
+  taskboardRevisionConflict,
+  taskboardUnsupported,
   mergeTaskboards,
   reconcileTaskboardManualRefresh,
   resolveMobileTaskLiveState,
@@ -713,5 +716,57 @@ describe("taskboard-mobile pure logic", () => {
       true,
     );
     expect(taskboardAnswered(before, AsyncResult.fail("away"))).toBe(true);
+  });
+
+  it("recognizes unsupported_remote_operation, Unknown request tag, and revision_conflict", () => {
+    expect(
+      taskboardUnsupported(
+        Cause.fail({ _tag: "TaskboardError", reason: "unsupported_remote_operation" }),
+      ),
+    ).toBe(true);
+    expect(taskboardUnsupported(Cause.fail(new Error("Unknown request tag: taskboard.list")))).toBe(
+      true,
+    );
+    expect(taskboardUnsupported(Cause.fail(new Error("timeout")))).toBe(false);
+    expect(taskboardRevisionConflict({ _tag: "TaskboardError", reason: "revision_conflict" })).toBe(
+      true,
+    );
+  });
+
+  it("always includes expectedCurrentThreadId and clientRequestId in closeTaskInput", () => {
+    const task = makeTask({
+      id: 9,
+      status: "doing",
+      currentThreadId: " thread-9 ",
+      currentThreadTitle: "Work",
+    });
+    expect(
+      closeTaskInput(
+        task,
+        { summary: "Accepted", prUrl: "", commitSha: "abc123" },
+        { clientRequestId: "req-close-9", expectedRevision: 4 },
+      ),
+    ).toEqual({
+      id: 9,
+      summary: "Accepted",
+      clientRequestId: "req-close-9",
+      expectedCurrentThreadId: "thread-9",
+      expectedRevision: 4,
+      commitSha: "abc123",
+      threadId: "thread-9",
+      threadTitle: "Work",
+    });
+    expect(
+      closeTaskInput(
+        makeTask({ id: 10, status: "done", closedThreadId: "thread-old" }),
+        { summary: "Updated receipt", prUrl: "", commitSha: "" },
+        { clientRequestId: "req-close-10" },
+      ),
+    ).toMatchObject({
+      id: 10,
+      clientRequestId: "req-close-10",
+      expectedCurrentThreadId: "",
+      threadId: "thread-old",
+    });
   });
 });

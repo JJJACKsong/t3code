@@ -4,7 +4,9 @@ import {
   type TaskboardActiveStatus,
   type TaskboardTask,
 } from "@t3tools/contracts/taskboard";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { useNavigateToTaskThread } from "./useLaunchTaskThread";
+import { TaskboardTimeline } from "./TaskboardTimeline";
+import { EnvironmentId, ThreadId, NodeId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { useState } from "react";
@@ -294,4 +296,86 @@ it("preserves Chinese composition, rapid edits and the caret through board searc
   await expect.element(field).toHaveValue("elsewhere");
   app.router.history.back();
   await expect.element(field).toHaveValue("a中文12345b");
+});
+
+it("opens the reporting environment from a returned result without a reverse board link", async () => {
+  function Timeline() {
+    const navigate = useNavigateToTaskThread(environmentId);
+    return (
+      <TaskboardTimeline
+        task={makeTask({ status: "doing" })}
+        events={[]}
+        environmentId={environmentId}
+        remoteWork={[
+          {
+            id: NodeId.make("job-96"),
+            environmentId: EnvironmentId.make("linux"),
+            threadId: ThreadId.make("worker"),
+            label: "Build box",
+            status: "completed",
+            summary: "412 tests passed",
+            updatedAt: "2026-12-11T09:10:00.000Z",
+          },
+        ]}
+        onNavigateThread={navigate}
+      />
+    );
+  }
+  await using screen = await render(<Timeline />);
+  const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+  await expect.element(screen.getByText("412 tests passed")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: /Build box.*Result returned/ }));
+  expect(navigate).toHaveBeenCalledWith({
+    to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+    params: {
+      viaEnvironmentId: environmentId,
+      linkedEnvironmentId: "linux",
+      linkedThreadId: "worker",
+    },
+  });
+});
+
+it("compares latest and prior remote attempts with unstopped and pending request badges", async () => {
+  function Timeline() {
+    return (
+      <TaskboardTimeline
+        task={makeTask({ id: 9, status: "doing" })}
+        events={[]}
+        environmentId={environmentId}
+        remoteWork={[
+          {
+            id: NodeId.make("attempt-new"),
+            environmentId: EnvironmentId.make("linux"),
+            threadId: ThreadId.make("worker-2"),
+            label: "Second try",
+            status: "waiting",
+            summary: "New candidate ready for review",
+            updatedAt: "2026-12-11T09:20:00.000Z",
+            startedAt: "2026-12-11T09:15:00.000Z",
+            stoppedThere: false,
+            pendingRequests: [{ kind: "approval", requestId: "req-1" }],
+          },
+          {
+            id: NodeId.make("attempt-old"),
+            environmentId: EnvironmentId.make("linux"),
+            threadId: ThreadId.make("worker-1"),
+            label: "First try",
+            status: "completed",
+            summary: "Old draft superseded",
+            updatedAt: "2026-12-11T09:05:00.000Z",
+            startedAt: "2026-12-11T09:00:00.000Z",
+            completedAt: "2026-12-11T09:05:00.000Z",
+            stoppedThere: true,
+          },
+        ]}
+        onNavigateThread={vi.fn()}
+      />
+    );
+  }
+  await using screen = await render(<Timeline />);
+  await expect.element(screen.getByText(/Attempt comparison \(2\)/)).toBeVisible();
+  await expect.element(screen.getByText("New candidate ready for review")).toBeVisible();
+  await expect.element(screen.getByText("Old draft superseded")).toBeVisible();
+  await expect.element(screen.getByText("Not confirmed stopped")).toBeVisible();
+  await expect.element(screen.getByText("Approval pending")).toBeVisible();
 });

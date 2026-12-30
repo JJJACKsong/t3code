@@ -1,22 +1,38 @@
-export function makeRoomOwnerReceipts() {
-  // Before a peer replies, its pairing scopes deduplication. Confirmation replaces the pairing with a receipt.
-  const pendingReceipts = new Map<
-    string,
-    { runId: string | null; digest: string; pairingId?: string | undefined }
-  >();
-  function rememberReceipt(key: string, digest: string, runId: string | null, pairingId?: string) {
-    if (pendingReceipts.size >= 512 && !pendingReceipts.has(key)) {
-      const oldest = pendingReceipts.keys().next().value;
-      if (oldest !== undefined) pendingReceipts.delete(oldest);
-    }
-    pendingReceipts.set(key, { runId, digest, pairingId });
-  }
+import type * as NodeSqlite from "node:sqlite";
 
-  function beginSubmission(key: string | undefined, digest: string, pairingId: string) {
-    // An unsuccessful retry cannot settle an earlier lost reply.
-    if (!key || pendingReceipts.has(key)) return;
-    rememberReceipt(key, digest, null, pairingId);
-    return () => pendingReceipts.delete(key);
+// A pairing marks a send whose outcome is unknown. Never evict one on size or age.
+export function makeRoomOwnerReceipts(db: NodeSqlite.DatabaseSync) {
+  db.exec(`CREATE TABLE IF NOT EXISTS room_owner_receipts(
+    request_key TEXT PRIMARY KEY, digest TEXT NOT NULL, run_id TEXT, pairing_id TEXT, target TEXT)`);
+  const get = (key: string) => {
+    const row = db.prepare("SELECT * FROM room_owner_receipts WHERE request_key=?").get(key);
+    if (!row) return undefined;
+    return {
+      digest: String(row.digest),
+      runId: row.run_id === null ? null : String(row.run_id),
+      pairingId: row.pairing_id === null ? undefined : String(row.pairing_id),
+      target: row.target,
+    };
+  };
+  const remove = (key: string) =>
+    db.prepare("DELETE FROM room_owner_receipts WHERE request_key=?").run(key);
+  function rememberReceipt(key: string, digest: string, runId: string | null) {
+    db.prepare("INSERT OR REPLACE INTO room_owner_receipts VALUES(?,?,?,NULL,NULL)").run(
+      key,
+      digest,
+      runId,
+    );
   }
-  return { pendingReceipts, rememberReceipt, beginSubmission };
+  function beginSubmission(key: string, digest: string, pairingId: string, target: string) {
+    return (
+      db
+        .prepare("INSERT OR IGNORE INTO room_owner_receipts VALUES(?,?,NULL,?,?)")
+        .run(key, digest, pairingId, target).changes === 1
+    );
+  }
+  return {
+    pendingReceipts: { get, has: (key: string) => !!get(key), delete: remove },
+    rememberReceipt,
+    beginSubmission,
+  };
 }

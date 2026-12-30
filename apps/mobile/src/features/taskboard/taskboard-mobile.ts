@@ -2,6 +2,9 @@ import {
   taskWaitingForUser,
   compareTaskAttention,
   isStaleDoingTask,
+  isTaskboardRevisionConflictError,
+  isTaskboardUnsupportedError,
+  taskCompositeKey,
   type TaskboardEnvironmentOption,
 } from "@t3tools/client-runtime/taskboard";
 import {
@@ -716,7 +719,7 @@ export function mergeTaskboards(
     const rowOf = (entry: MobileTaskRowEntry): TaskboardRow => ({
       ...entry,
       board,
-      key: `${board.environmentId}:${entry.task.id}`,
+      key: taskCompositeKey(board.environmentId, entry.task.id),
     });
     const sections = buildMobileTaskboardSections(tasks, {
       ...input,
@@ -802,16 +805,24 @@ export function startedTask(
   return null;
 }
 
-/** An older server knows no taskboard and turns down the very question for it. */
+/** An older server or paired peer rejects this taskboard operation as unsupported. */
 export function taskboardUnsupported(cause: Cause.Cause<unknown>): boolean {
-  const error = Cause.squash(cause);
-  return /unknown request tag/iu.test(error instanceof Error ? error.message : String(error));
+  return isTaskboardUnsupportedError(Cause.squash(cause));
 }
 
-/** Closes a task with what the user wrote, and keeps the thread that did the work on it. */
+/** True when a mutation failed because the server revision changed since the detail was loaded. */
+export function taskboardRevisionConflict(error: unknown): boolean {
+  return isTaskboardRevisionConflictError(error);
+}
+
+/** Closes a task with what the user wrote, pinning expectedCurrentThreadId and clientRequestId. */
 export function closeTaskInput(
   task: TaskboardTask,
   written: { readonly summary: string; readonly prUrl: string; readonly commitSha: string },
+  options: {
+    readonly clientRequestId: string;
+    readonly expectedRevision?: number | undefined;
+  },
 ) {
   const [threadId, threadTitle] =
     task.status === "done" && task.closedThreadId.trim()
@@ -822,6 +833,11 @@ export function closeTaskInput(
   return {
     id: task.id,
     summary: written.summary.trim(),
+    clientRequestId: options.clientRequestId,
+    expectedCurrentThreadId: task.status === "done" ? "" : threadId,
+    ...(options.expectedRevision !== undefined
+      ? { expectedRevision: options.expectedRevision }
+      : {}),
     ...(prUrl ? { prUrl } : {}),
     ...(commitSha ? { commitSha } : {}),
     ...(threadId ? { threadId, ...(threadTitle ? { threadTitle } : {}) } : {}),

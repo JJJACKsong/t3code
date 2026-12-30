@@ -164,6 +164,11 @@ function makeAcpRegistryRuntime(
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
+          // A sent session/cancel is not a stopped prompt. Use the runtime's bounded
+          // drain and retirement path before this process can accept another turn.
+          cancelBehavior: "wait-for-prompt",
+          // Leave room for retirement before the outer 15s interrupt deadline.
+          cancelDrainTimeoutMs: 10_000,
           clientCapabilities: { ...runtimeInput.clientCapabilities, plan: {} },
           spawn:
             processEnvironment === undefined

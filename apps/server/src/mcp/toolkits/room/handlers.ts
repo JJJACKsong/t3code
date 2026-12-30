@@ -1,3 +1,4 @@
+import { stableCommandId } from "../../OrchestratorMcpService.ts";
 import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
@@ -315,10 +316,18 @@ const handlers = {
           name: s.name,
           responsibility: s.responsibility,
           role: s.role,
+          environmentId: s.environmentId,
+          projectTitle: s.projectTitle,
+          ...(s.environmentLabel === undefined ? {} : { environmentLabel: s.environmentLabel }),
+          ...(s.environmentStatus === undefined ? {} : { environmentStatus: s.environmentStatus }),
           targetProjectId: s.targetProjectId,
           workspaceMode: s.workspaceMode,
           threadId: s.threadId,
-          link: McpInvocationContext.threadLinkFor(threadScope, s.threadId, `@${s.handle}`),
+          link: McpInvocationContext.threadLinkFor(
+            { ...threadScope, environmentId: s.environmentId },
+            s.threadId,
+            `@${s.handle}`,
+          ),
           letCook: s.letCook,
         })),
       };
@@ -332,18 +341,20 @@ const handlers = {
         .getRoom({
           roomId: room.id,
           ...(input.afterSeq === undefined ? {} : { afterSeq: input.afterSeq }),
-          ...(input.limit === undefined ? {} : { limit: input.limit }),
+          ...(input.brief ? { limit: 1 } : input.limit === undefined ? {} : { limit: input.limit }),
         })
         .pipe(Effect.mapError(toMcpFailure));
 
       const handleLower = seat.handle.toLowerCase();
-      const visibleEntries = snapshot.entries.filter(
-        (entry) =>
-          entry.visibility === "room" ||
-          entry.fromSeatId === seat.seatId ||
-          entry.fromHandle.toLowerCase() === handleLower ||
-          entry.toHandles.some((h) => h.toLowerCase() === handleLower),
-      );
+      const visibleEntries = input.brief
+        ? []
+        : snapshot.entries.filter(
+            (entry) =>
+              entry.visibility === "room" ||
+              entry.fromSeatId === seat.seatId ||
+              entry.fromHandle.toLowerCase() === handleLower ||
+              entry.toHandles.some((h) => h.toLowerCase() === handleLower),
+          );
 
       const callerSeatView = snapshot.seats.find((s) => s.seatId === seat.seatId);
       const hopLimit = snapshot.room.hopBudgetPerHumanTurn;
@@ -361,16 +372,24 @@ const handlers = {
           remaining: Math.max(0, hopLimit - hopUsed),
         },
         lastBlockReason: snapshot.room.lastBlockReason ?? null,
-        handoffCard: callerSeatView?.handoffCard ?? seat.handoffCard ?? null,
-        whiteboard: snapshot.room.whiteboard,
+        handoffCard: input.brief ? null : (callerSeatView?.handoffCard ?? seat.handoffCard ?? null),
+        whiteboard: input.brief ? "" : snapshot.room.whiteboard,
+        ...(input.brief && seat.role === "lead"
+          ? { directorWork: yield* rooms.directorWork(seat) }
+          : {}),
         seats: snapshot.seats.map((s) => ({
           handle: s.handle,
           name: s.name,
           role: s.role,
+          environmentId: s.environmentId,
+          projectTitle: s.projectTitle,
+          ...(s.environmentLabel === undefined ? {} : { environmentLabel: s.environmentLabel }),
+          ...(s.environmentStatus === undefined ? {} : { environmentStatus: s.environmentStatus }),
           responsibility: s.responsibility,
           targetProjectId: s.targetProjectId,
           workspaceMode: s.workspaceMode,
           state: s.state,
+          pendingRequestCount: s.pendingRequestCount,
           threadId: s.threadId,
           letCook: s.letCook,
           unreadCount: s.unreadCount,
@@ -396,6 +415,7 @@ const handlers = {
         .agentPost({
           roomId: room.id,
           callerThreadId: scope.thread.threadId,
+          callerEnvironmentId: scope.environmentId,
           text: input.text,
           toHandles: input.toHandles,
           visibility: input.visibility,
@@ -420,6 +440,7 @@ const handlers = {
         .agentFeedLead({
           roomId: room.id,
           callerThreadId: scope.thread.threadId,
+          callerEnvironmentId: scope.environmentId,
           summary: input.summary,
           mode: input.mode,
           pinToWhiteboard: input.pinToWhiteboard,
@@ -443,7 +464,9 @@ const handlers = {
         .agentSendSeat({
           roomId: room.id,
           callerThreadId: scope.thread.threadId,
+          callerEnvironmentId: scope.environmentId,
           targetHandle: input.targetHandle,
+          assignment: input.assignment,
           text: input.text,
           visibility: input.visibility,
           deliveryMode: input.deliveryMode,
@@ -452,6 +475,7 @@ const handlers = {
       return {
         seq: result.entry.seq,
         targetHandle: result.targetHandle,
+        targetEnvironmentId: result.targetEnvironmentId,
         targetThreadId: result.targetThreadId,
         woken: result.woken,
       };
@@ -861,8 +885,19 @@ const handlers = {
             run.completedAt === null ? null : IsoDateTime.make(DateTime.formatIso(run.completedAt)),
         }));
 
-      const expectedMessageId =
-        input.clientRequestId !== undefined ? `${input.clientRequestId}:msg` : undefined;
+      let expectedMessageId: string | undefined;
+      if (input.clientRequestId !== undefined) {
+        if (threads.sentMessageId) {
+          for (const operation of ["thread-send", "thread-send-attachments"]) {
+            expectedMessageId = yield* threads.sentMessageId(
+              stableCommandId({ scope, operation, requestKey: input.clientRequestId }),
+              input.threadId,
+            );
+            if (expectedMessageId) break;
+          }
+        }
+        expectedMessageId ??= `${input.clientRequestId}:msg`;
+      }
       const matchedMessage =
         expectedMessageId !== undefined && Array.isArray(records.messages)
           ? records.messages.find((m) => m.id === expectedMessageId)
