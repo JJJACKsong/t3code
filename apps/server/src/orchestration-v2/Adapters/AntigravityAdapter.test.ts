@@ -64,6 +64,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
+import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
@@ -304,24 +305,24 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
         db.close();
       }
     });
+  const varint = (v: number) => {
+    const bytes: number[] = [];
+    let rem = v;
+    do {
+      let b = rem & 0x7f;
+      rem >>>= 7;
+      if (rem > 0) b |= 0x80;
+      bytes.push(b);
+    } while (rem > 0);
+    return Buffer.from(bytes);
+  };
+  const field = (n: number, body: Uint8Array) =>
+    Buffer.concat([varint((n << 3) | 2), varint(body.length), body]);
   const writePlannerStep = (
     index: number,
     options?: { readonly status?: number; readonly withToolCall?: boolean },
   ) =>
     Effect.sync(() => {
-      const varint = (v: number) => {
-        const bytes: number[] = [];
-        let rem = v;
-        do {
-          let b = rem & 0x7f;
-          rem >>>= 7;
-          if (rem > 0) b |= 0x80;
-          bytes.push(b);
-        } while (rem > 0);
-        return Buffer.from(bytes);
-      };
-      const field = (n: number, body: Uint8Array) =>
-        Buffer.concat([varint((n << 3) | 2), varint(body.length), body]);
       const body = options?.withToolCall
         ? Buffer.concat([
             field(1, Buffer.from("Running tool.")),
@@ -344,6 +345,17 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
         db.close();
       }
     });
+  const writeCompactionSteps = (index: number) =>
+    Effect.sync(() => {
+      const db = new NodeSqlite.DatabaseSync(dbPath);
+      try {
+        const insert = db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)");
+        insert.run(index, 14, 3, 0, field(19, field(2, Buffer.from("/compact"))));
+        insert.run(index + 1, 23, 3, 0, field(30, Buffer.from("Summary.")));
+      } finally {
+        db.close();
+      }
+    });
   return {
     dir,
     dbPath,
@@ -356,6 +368,7 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
     seedSwarmWorker,
     appendStep,
     writePlannerStep,
+    writeCompactionSteps,
   };
 });
 
@@ -544,6 +557,7 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
+    readonly watchPromptOutcome?: AcpAdapterFlavor["watchPromptOutcome"];
     readonly onFollowUpPrompt?: (input: {
       readonly attempt: number;
       readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
@@ -569,9 +583,10 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
   const agy = yield* openAgyHarness({
     ...(options.profileDirectory ? { profileDirectory: options.profileDirectory } : {}),
     ...(options.agentVersion ? { agentVersion: options.agentVersion } : {}),
-    ...(options.hasPendingReply
-      ? { flavorOverrides: { hasPendingReply: () => options.hasPendingReply!() } }
-      : {}),
+    flavorOverrides: {
+      ...(options.hasPendingReply ? { hasPendingReply: () => options.hasPendingReply!() } : {}),
+      ...(options.watchPromptOutcome ? { watchPromptOutcome: options.watchPromptOutcome } : {}),
+    },
     runtime: {
       onPrompt: Effect.fn("runningCmd.onPrompt")(function* (payload, promptOptions, ctrl) {
         const emitNorm = (update: EffectAcpSchema.SessionUpdate) =>
@@ -3802,6 +3817,70 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         yield* Queue.take(agy.promptCallbacks);
         assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #69323 agy leaves /compact unanswered while a background command runs
+  it.effect("completes a finished /compact and keeps the background command running", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-compact-");
+      const retiredOutcomes = yield* Queue.unbounded<unknown>();
+      const compacted = yield* Deferred.make<void>();
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 500 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.6.6",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+          watchPromptOutcome: (sessionId, turnStart) =>
+            watchAntigravityPromptOutcome(profile.dir, sessionId, turnStart).pipe(
+              Effect.map(
+                (check): Effect.Success<ReturnType<typeof watchAntigravityPromptOutcome>> =>
+                  (result, options) =>
+                    check(result, options).pipe(
+                      Effect.tap((outcome) =>
+                        options?.retired === true
+                          ? Queue.offer(retiredOutcomes, outcome)
+                          : Effect.void,
+                      ),
+                    ),
+              ),
+            ),
+          onFollowUpPrompt: Effect.fn("compact.onFollowUpPrompt")(function* ({ send }) {
+            yield* profile.writeCompactionSteps(1);
+            yield* send(AGY_USAGE);
+            yield* Deferred.succeed(compacted, undefined);
+            return undefined;
+          }),
+        },
+      );
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("10 seconds");
+      assert.equal(yield* Queue.take(retiredOutcomes), "completed");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+      yield* agy
+        .controller()
+        .emitAvailableCommands([{ name: "compact", description: "Compact the conversation" }]);
+      const compact = yield* agy.thread.startTurn("/compact");
+      yield* Deferred.await(compacted);
+      yield* TestClock.adjust("10 seconds");
+      assert.equal(
+        yield* Queue.take(retiredOutcomes),
+        "completed",
+        "the session log records the finished compaction",
+      );
+      assert.equal((yield* compact.awaitTerminal()).status, "completed");
+      assert.equal(agy.controller().cancels(), 0);
+      assert.equal(agy.spawnCount(), 1);
+      assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerSession)),
   );
 
   // regression: #55866 the wake turn must not keep advertising the command that woke it
