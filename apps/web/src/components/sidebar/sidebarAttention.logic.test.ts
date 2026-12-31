@@ -278,6 +278,59 @@ describe("project rooms", () => {
     expect(onMini.rooms.map((room) => room.title)).toEqual(["shared"]);
   });
 
+  it("keeps a local seat running while waitingOnChildren and surfaces remote waiting_owner", () => {
+    const delegatedSummary = {
+      ...summary("delegated", [{ id: "lead" }, { id: "worker" }]),
+      activeSubagentCount: 2,
+      waitingOnChildrenCount: 1,
+      seatSummaries: [
+        {
+          seatId: "lead",
+          handle: "lead",
+          name: "Lead",
+          role: "lead",
+          workspaceMode: "local",
+          state: "idle",
+          waitingOnChildren: true,
+          activeSubagentCount: 2,
+          contextGeneration: 1,
+          contextRatio: null,
+          contextLevel: "ok",
+        },
+        {
+          seatId: "worker",
+          handle: "worker",
+          name: "Worker",
+          role: "seat",
+          workspaceMode: "local",
+          state: "idle",
+          waitingOnChildren: false,
+          activeSubagentCount: 0,
+          contextGeneration: 1,
+          contextRatio: null,
+          contextLevel: "ok",
+        },
+      ],
+    } as unknown as ProjectRoomSummary;
+    const remoteWaiting = summary("remote-asks", [
+      { id: "rlead" },
+      { id: "rseat", on: MINI, state: "waiting_owner" },
+    ]);
+    const projected = project([delegatedSummary, remoteWaiting], [own("lead"), own("worker")]);
+    const delegated = projected.rooms.find((r) => r.title === "delegated")!;
+    expect(delegated.standing).toBe("running");
+    expect(delegated.activeSubagentCount).toBe(2);
+    expect(delegated.lead.state).toEqual({
+      kind: "running",
+      startedMs: null,
+      waitingOnChildren: true,
+      activeSubagentCount: 2,
+    });
+    const remote = projected.rooms.find((r) => r.title === "remote-asks")!;
+    expect(remote.standing).toBe("waiting");
+    expect(remote.members[0]?.state).toEqual({ kind: "waiting", request: null });
+  });
+
   it("keeps a room as it is drawn while an update changes nothing in it", () => {
     const summaries = [summary("one", [{ id: "a" }]), summary("two", [{ id: "b" }])];
     const before = project(summaries, [own("a"), own("b")]).rooms;

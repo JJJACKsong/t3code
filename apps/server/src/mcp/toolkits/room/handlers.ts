@@ -2,13 +2,24 @@ import { stableCommandId } from "../../OrchestratorMcpService.ts";
 import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import type { ProjectRoomError, RoomId, RoomRunStatus } from "@t3tools/contracts/room";
+import {
+  isRoomMilestone,
+  type ProjectRoomError,
+  type RoomId,
+  type RoomRunStatus,
+} from "@t3tools/contracts/room";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import {
+  isOwnerRequest,
+  seatStatusFilter,
+  milestonePhase,
+  projectActivity,
+} from "../../../room/RoomActivity.ts";
 import * as RoomService from "../../../room/RoomService.ts";
 import * as RoomStore from "../../../room/RoomStore.ts";
 import { makeOptionalRoomWorkflowBridge } from "../../../room/RoomWorkflowBridge.ts";
@@ -348,13 +359,15 @@ const handlers = {
       const handleLower = seat.handle.toLowerCase();
       const visibleEntries = input.brief
         ? []
-        : snapshot.entries.filter(
-            (entry) =>
-              entry.visibility === "room" ||
-              entry.fromSeatId === seat.seatId ||
-              entry.fromHandle.toLowerCase() === handleLower ||
-              entry.toHandles.some((h) => h.toLowerCase() === handleLower),
-          );
+        : snapshot.entries
+            .filter((entry) => !isRoomMilestone(entry))
+            .filter(
+              (entry) =>
+                entry.visibility === "room" ||
+                entry.fromSeatId === seat.seatId ||
+                entry.fromHandle.toLowerCase() === handleLower ||
+                entry.toHandles.some((h) => h.toLowerCase() === handleLower),
+            );
 
       const callerSeatView = snapshot.seats.find((s) => s.seatId === seat.seatId);
       const hopLimit = snapshot.room.hopBudgetPerHumanTurn;
@@ -774,13 +787,24 @@ const handlers = {
       }
       const threads = yield* ThreadManagementService.ThreadManagementService;
       const records = yield* threads
-        .getThreadRecords(input.threadId, [
-          "runs",
-          "messages",
-          "providerThreads",
-          "providerTurns",
-          "runtimeRequests",
-        ])
+        .getThreadRecords(
+          input.threadId,
+          [
+            "runs",
+            "messages",
+            "providerThreads",
+            "providerTurns",
+            "runtimeRequests",
+            "turnItems",
+            "subagents",
+          ],
+          {
+            runtimeRequestStatuses: seatStatusFilter.runtimeRequestStatuses,
+            subagentStatuses: seatStatusFilter.subagentStatuses,
+            turnItemStatuses: seatStatusFilter.turnItemStatuses,
+            ...(input.clientRequestId === undefined ? { messageIds: [] } : {}),
+          },
+        )
         .pipe(
           Effect.mapError(
             (cause) =>
@@ -809,14 +833,11 @@ const handlers = {
             null);
       const activeProviderThreadId = activePt?.id ?? null;
 
-      const pendingRequests = records.runtimeRequests
-        .filter((req) => req.status === "pending")
-        .map((req) => ({
-          requestId: String(req.id),
-          kind: req.kind === "user_input" ? ("user_input" as const) : ("approval" as const),
-          title:
-            req.kind === "user_input" ? "Waiting for answer" : `Approval required (${req.kind})`,
-        }));
+      const pendingRequests = records.runtimeRequests.filter(isOwnerRequest).map((req) => ({
+        requestId: String(req.id),
+        kind: req.kind === "user_input" ? ("user_input" as const) : ("approval" as const),
+        title: req.kind === "user_input" ? "Waiting for answer" : `Approval required (${req.kind})`,
+      }));
 
       let contextUsage: {
         readonly providerThreadId: string;
@@ -911,7 +932,35 @@ const handlers = {
               ? records.runs.find((run) => run.userMessageId === expectedMessageId)
               : undefined;
 
+      const projected = yield* projectActivity(threads, records, scope.environmentId);
+      // A short-lived delegation can start and finish between peer synchronizations.
+      const rounds = new Set(completedRuns.map((run) => run.runId));
+      if (projected.activity.activeRunId) rounds.add(projected.activity.activeRunId);
+      const recent =
+        input.afterCompletedAt && rounds.size
+          ? yield* threads
+              .getThreadRecords(input.threadId, ["subagents"], { subagentRunIds: [...rounds] })
+              .pipe(Effect.orElseSucceed(() => null))
+          : null;
+      const milestones = [...rounds].flatMap((runId) => {
+        const jobs =
+          recent?.subagents.filter(
+            (job) =>
+              job.runId === runId &&
+              job.status !== "idle" &&
+              (!job.completedAt || DateTime.toEpochMillis(job.completedAt) >= afterMs),
+          ) ?? [];
+        if (!jobs.length) return [];
+        const phases = new Set<ReturnType<typeof milestonePhase>>(["started"]);
+        const finished = !jobs.some((job) => milestonePhase(job.status) === "started");
+        for (const job of jobs) phases.add(milestonePhase(job.status));
+        if (jobs.length > 1 && finished) phases.add("settled");
+        return [...phases].map((phase) => ({ runId, phase }));
+      });
       return {
+        activity: projected.activity,
+        runStatus: projected.status,
+        milestones,
         threadId: records.thread.id,
         activeProviderThreadId,
         pendingRequests,

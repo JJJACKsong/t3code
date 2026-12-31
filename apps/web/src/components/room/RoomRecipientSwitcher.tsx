@@ -43,6 +43,8 @@ function formatRoomSeatRoutingStatus(
     readonly state: RoomSeatState;
     readonly workspaceMode: ProjectRoomSeatView["workspaceMode"];
     readonly letCook?: boolean | undefined;
+    readonly waitingOnChildren?: boolean | undefined;
+    readonly activeSubagentCount?: number | undefined;
     readonly environmentStatus?: ProjectRoomSeatView["environmentStatus"] | undefined;
   },
   roomPaused: boolean,
@@ -56,18 +58,30 @@ function formatRoomSeatRoutingStatus(
     );
   } else if (roomPaused) {
     parts.push(gt({ context: "room status paused" })`paused`);
-  } else if (seat.state === "working" || seat.state === "cooking") {
-    parts.push(
-      seat.letCook
-        ? gt({ context: "room seat busy will queue" })`working · will queue`
-        : gt({ context: "room seat busy" })`working`,
-    );
   } else if (seat.state === "waiting_owner") {
     parts.push(gt({ context: "room seat waiting owner" })`waiting`);
   } else if (seat.state === "error") {
     parts.push(gt({ context: "room seat error" })`error`);
   } else if (seat.state === "paused") {
     parts.push(gt({ context: "room seat stopped" })`stopped`);
+  } else if (seat.waitingOnChildren && (seat.activeSubagentCount ?? 0) > 0) {
+    parts.push(
+      seat.letCook
+        ? gt`waiting on ${{ count: seat.activeSubagentCount ?? 0 }} subagents · will queue`
+        : gt`waiting on ${{ count: seat.activeSubagentCount ?? 0 }} subagents`,
+    );
+  } else if (seat.waitingOnChildren) {
+    parts.push(seat.letCook ? gt`waiting on subagents · will queue` : gt`waiting on subagents`);
+  } else if (
+    seat.state === "working" ||
+    seat.state === "cooking" ||
+    (seat.activeSubagentCount ?? 0) > 0
+  ) {
+    parts.push(
+      seat.letCook
+        ? gt({ context: "room seat busy will queue" })`working · will queue`
+        : gt({ context: "room seat busy" })`working`,
+    );
   } else {
     parts.push(gt({ context: "room seat idle" })`idle`);
   }

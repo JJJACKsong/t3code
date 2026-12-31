@@ -1,4 +1,6 @@
+import { dedupeRoomEntriesBySourceRunId } from "@t3tools/contracts/room";
 import {
+  isRoomMilestone,
   ROOM_DEFAULT_MAX_CONTEXT_TOKENS,
   ROOM_DEFAULT_WARN_CONTEXT_TOKENS,
   ROOM_DELTA_MAX_CHARS,
@@ -81,36 +83,7 @@ export function formatTurnCompleteSummary(input: {
   return parts.join("\n");
 }
 
-/**
- * Deduplicates entries sharing `(sourceThreadId, sourceRunId, sender)`, preferring explicit seat
- * posts over that same seat's `turn_summary`. Owner messages never hide or get hidden by replies.
- */
-export function dedupeRoomEntriesBySourceRunId(
-  entries: ReadonlyArray<ProjectRoomEntry>,
-): ProjectRoomEntry[] {
-  const explicitByKey = new Set<string>();
-  for (const entry of entries) {
-    if (
-      entry.sourceRunId !== null &&
-      entry.fromHandle.toLowerCase() !== "owner" &&
-      (entry.kind === "agent_post" || entry.kind === "lead_feed")
-    ) {
-      const senderKey = entry.fromSeatId ?? entry.fromHandle.toLowerCase();
-      explicitByKey.add(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}:${senderKey}`);
-    }
-  }
-  return entries.filter((entry) => {
-    if (
-      entry.kind !== "turn_summary" ||
-      entry.sourceRunId === null ||
-      entry.fromHandle.toLowerCase() === "owner"
-    ) {
-      return true;
-    }
-    const senderKey = entry.fromSeatId ?? entry.fromHandle.toLowerCase();
-    return !explicitByKey.has(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}:${senderKey}`);
-  });
-}
+export { dedupeRoomEntriesBySourceRunId };
 
 function formatDeltaLine(entry: ProjectRoomEntry): string {
   const tag =
@@ -143,8 +116,9 @@ export function buildCompactRoomDelta(input: {
   readonly unreadEntries: ReadonlyArray<ProjectRoomEntry>;
   readonly totalVisibleUnreadCount?: number | undefined;
 }): string | null {
+  const unreadEntries = input.unreadEntries.filter((entry) => !isRoomMilestone(entry));
   const directoryChanged = input.room.directoryVersion > input.seat.directoryVersionSeen;
-  if (input.unreadEntries.length === 0 && !directoryChanged) {
+  if (unreadEntries.length === 0 && !directoryChanged) {
     return null;
   }
 
@@ -173,11 +147,11 @@ export function buildCompactRoomDelta(input: {
   }
 
   const totalUnread = Math.max(
-    input.unreadEntries.length,
-    input.totalVisibleUnreadCount ?? input.unreadEntries.length,
+    unreadEntries.length,
+    input.totalVisibleUnreadCount ?? unreadEntries.length,
   );
   if (totalUnread > 0) {
-    const candidates = input.unreadEntries.slice(-ROOM_DELTA_MAX_ITEMS);
+    const candidates = unreadEntries.slice(-ROOM_DELTA_MAX_ITEMS);
     let droppedCount = Math.max(0, totalUnread - candidates.length);
     const hintReserve = droppedCount > 0 ? 36 : 0;
     const chosen: string[] = [];
@@ -282,7 +256,9 @@ export function buildHandoffCapsuleWithSeqs(input: {
     entry.toHandles.some((h) => h.toLowerCase() === handleLower);
 
   const visibleEntries = input.recentEntries
-    .filter((entry) => entry.kind !== "watermark" && isVisibleToSeat(entry))
+    .filter(
+      (entry) => entry.kind !== "watermark" && !isRoomMilestone(entry) && isVisibleToSeat(entry),
+    )
     .sort((a, b) => a.seq - b.seq);
 
   // Prioritize unread entries targeted at this seat (including private DMs), then newest visible.

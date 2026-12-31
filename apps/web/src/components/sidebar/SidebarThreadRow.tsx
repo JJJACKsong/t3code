@@ -171,6 +171,7 @@ import {
   SidebarRoomToggle,
   SidebarSeatContext,
   SidebarSeatState,
+  SidebarSeatSubagentsBadge,
 } from "./SidebarRoomRows";
 import type { SidebarRoom, SidebarRoomSeat } from "./sidebarRooms.logic";
 import { RelativeTimeLabel, WorkingDurationLabel } from "./SidebarTimeLabels";
@@ -2094,6 +2095,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 {title}
               </>
             )}
+            {seat && seat.activeSubagentCount > 0 ? (
+              <SidebarSeatSubagentsBadge count={seat.activeSubagentCount} />
+            ) : null}
             {seat && seat.contextPercent !== null ? (
               <SidebarSeatContext percent={seat.contextPercent} />
             ) : null}

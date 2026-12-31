@@ -36,7 +36,7 @@ import { environmentServerConfigsAtom } from "../../state/server";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { useGT, useMessages } from "gt-react-native";
-import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { Keyboard, Pressable, ScrollView, View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -84,8 +84,6 @@ export function RoomChatComposer(props: {
   dismiss: () => void;
   process: (seat: ProjectRoomSeatView, runId: string | null) => void;
   outgoing: (sent: RoomOutgoing | null) => void;
-  /** Phones: what the room is up to, on the line over the message. */
-  status?: ReactNode;
 }) {
   const gt = useGT();
   const phone = useAndroidPhone();
@@ -331,9 +329,14 @@ export function RoomChatComposer(props: {
             problem={problem?.text ?? null}
             disabled={locked}
             onPickRecipient={openPicker}
-          >
-            {sending && attachments ? m(roomTransferMessage(label)) : (props.status ?? null)}
-          </RoomComposerLine>
+            notice={
+              sending && attachments
+                ? m(roomTransferMessage(label))
+                : room.pausedAt
+                  ? gt`Everyone is taking a break. Let them go on to write.`
+                  : null
+            }
+          />
         ) : null}
         {mention ? (
           <MentionChips
@@ -488,6 +491,7 @@ export function RoomChatComposer(props: {
       {phone ? (
         <>
           <RecipientSheet
+            requests={detail.pendingRequests}
             open={picker}
             seats={seats}
             chosen={target}
@@ -535,7 +539,11 @@ export function RoomChatComposer(props: {
                   className="flex-row items-center gap-2"
                   onPress={() => close(() => choose(s))}
                 >
-                  <SeatIdentity seat={s} hasAttachments={attachments} />
+                  <SeatIdentity
+                    requests={detail.pendingRequests}
+                    seat={s}
+                    hasAttachments={attachments}
+                  />
                   {s === target ? <AppText className="text-link">✓</AppText> : null}
                 </Pressable>
               ))

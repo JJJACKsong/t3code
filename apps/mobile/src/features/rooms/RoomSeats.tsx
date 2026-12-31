@@ -11,7 +11,8 @@ import {
   type ProjectRoomSeatView,
   type ProjectRoomSnapshot,
 } from "@t3tools/contracts/room";
-import { useGT } from "gt-react-native";
+import { seatStatus } from "./roomActivity";
+import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Keyboard, Pressable, TextInput, View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
@@ -25,27 +26,17 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 
 /** What each member is doing, and where it does it. */
-export function useSeatWords() {
-  const gt = useGT();
+export function useSeatWords(requests: ProjectRoomSnapshot["pendingRequests"] = []) {
+  const m = useMessages();
   const labels = useSavedEnvironmentLabels();
   const status = (seat: ProjectRoomSeatView, hasAttachments?: boolean) =>
-    seat.environmentStatus === "offline"
-      ? hasAttachments
-        ? gt`Unavailable`
-        : gt`Offline`
-      : seat.environmentStatus === "connecting"
-        ? gt`Connecting`
-        : seat.state === "paused"
-          ? gt`Paused`
-          : seat.state === "error"
-            ? gt`Error`
-            : seat.state === "waiting_owner" || seat.pendingRequestCount
-              ? gt`Waiting for you`
-              : seat.state === "working" || seat.state === "cooking"
-                ? gt`Working, messages will queue`
-                : seat.role === "lead"
-                  ? gt`Idle, the lead will coordinate`
-                  : gt`Idle`;
+    m(
+      seatStatus(
+        seat,
+        hasAttachments,
+        requests.find((request) => request.seatId === seat.seatId)?.kind,
+      ),
+    );
   const place = (seat: ProjectRoomSeatView) =>
     `${seat.projectTitle} · ${
       seat.environmentLabel || labels.get(seat.environmentId) || seat.environmentId
@@ -56,12 +47,14 @@ export function useSeatWords() {
 export function SeatIdentity({
   seat,
   hasAttachments,
+  requests,
 }: {
   seat: ProjectRoomSeatView;
   hasAttachments?: boolean;
+  requests?: ProjectRoomSnapshot["pendingRequests"];
 }) {
   const gt = useGT();
-  const words = useSeatWords();
+  const words = useSeatWords(requests);
   const name = seat.name || seat.handle;
   return (
     <View className="grow shrink flex-row items-center gap-3">
@@ -79,6 +72,11 @@ export function SeatIdentity({
         <AppText className="text-sm text-foreground-secondary">
           {words.status(seat, hasAttachments)}
         </AppText>
+        {seat.activeStepSummary ? (
+          <AppText numberOfLines={2} className="text-xs text-foreground-muted">
+            {seat.activeStepSummary}
+          </AppText>
+        ) : null}
       </View>
     </View>
   );

@@ -1,4 +1,9 @@
-import { projectRoomCards } from "@t3tools/client-runtime/room-inbox";
+import { mSource } from "gt-react-native";
+import {
+  memberStatus,
+  projectHomeRoomCards as projectRoomCards,
+  roomOverview,
+} from "../homeRoomActivity";
 import { SCRATCH_PROJECT_SCOPE_KEY } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -19,7 +24,11 @@ import { expect, it } from "vite-plus/test";
 import { scopedProjectKey } from "../../../lib/scopedEntities";
 import { makeThreadShellFixture } from "../../../test-fixtures";
 import { threadRowOverline } from "../../threads/threadRowPlace";
-import { partitionRoomThreads, type HomeListRowItem } from "../homeGroupFirstList";
+import {
+  homeListRowsAreEqual,
+  partitionRoomThreads,
+  type HomeListRowItem,
+} from "../homeGroupFirstList";
 import { buildPhoneChatItems, ROOMS_KEY, type PhoneChatInput } from "./phoneChatItems";
 
 const ENV = EnvironmentId.make("env-a");
@@ -560,4 +569,51 @@ it("holds back the threads of a machine whose rooms were never read, not those o
   );
   expect(standaloneThreads.map(({ id }) => id)).toEqual(["mine"]);
   expect(heldEnvironmentIds).toEqual([OTHER]);
+});
+
+it("frames each room separately and refreshes both levels when only the child count changes", () => {
+  const threads = [app("lead"), site("writer"), app("alone", { latestUserMessageAt: at(1) })];
+  const otherLead = ThreadId.make("other");
+  const other = {
+    ...ROOM,
+    room: { ...ROOM.room, id: RoomId.make("other"), leadThreadId: otherLead },
+    leadThreadId: otherLead,
+    seatCount: 1,
+    seatThreadIds: [otherLead],
+  };
+  const rows = (count: number) => {
+    const room = {
+      ...ROOM,
+      seatSummaries: [
+        { name: "Ada", state: "idle" },
+        { name: "Ben", state: "working", activeSubagentCount: count, waitingOnChildren: true },
+      ] as never,
+    };
+    const cards = projectRoomCards({
+      roomsByEnvironment: new Map([[ENV, [room, other]]]),
+      threads,
+      projectTitleByKey: new Map(),
+    });
+    const items = build(threads, { cards, showsSeats: (key) => key === cards[0]?.key }).items;
+    return { items, card: cards[0]! };
+  };
+  const { items, card } = rows(2);
+  expect(items.slice(1)).toMatchObject([
+    { type: "home-room", cardGroupPosition: "first" },
+    { type: "home-room-seat", cardGroupPosition: "middle" },
+    { type: "home-room-seat", cardGroupPosition: "last" },
+    { type: "home-room", cardGroupPosition: "solo" },
+    { type: "home-workspace" },
+    { type: "list-thread", cardGroupPosition: "solo" },
+  ]);
+  expect(roomOverview(card, mSource)).toBe("2 seats · 1 running · 2 subagents");
+  expect(mSource(memberStatus(card.members[0]!, false))).toBe("Waiting for 2 subagents");
+  const next = rows(1);
+  expect(homeListRowsAreEqual(items[1]!, next.items[1]!)).toBe(false);
+  expect(homeListRowsAreEqual(items[3]!, next.items[3]!)).toBe(false);
+  const search = build(threads, { cards: [card], searchQuery: "covers" }).items;
+  expect(search).toMatchObject([
+    { type: "home-room", cardGroupPosition: "solo" },
+    { type: "list-thread", cardGroupPosition: "solo" },
+  ]);
 });

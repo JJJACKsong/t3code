@@ -2588,18 +2588,20 @@ const followUpsBehindEachOther = Effect.fnUntraced(function* (
   return { thread, a, b, worker, started, queued, remoteThreadId, send };
 });
 
-it.effect.each(["command", "user_input"] as const)(
-  "a linked %s wakes its parent once and an answer withdraws the queued wake",
-  (kind) =>
+it.effect.each([
+  { kind: "command", bound: true },
+  { kind: "user_input", bound: true },
+  { kind: "command", bound: false },
+] as const)(
+  "a linked $kind wakes its parent once and an answer withdraws the queued wake (board $bound)",
+  ({ kind, bound }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const { id, connect } = yield* directorBoard;
         const { a, worker, started, remoteThreadId } = yield* followUpsBehindEachOther(
           false,
           true,
-          {
-            taskboardTaskId: id,
-          },
+          bound ? { taskboardTaskId: id } : {},
         );
         const board = connect(a.orchestrator);
         const run = (yield* worker.orchestrator.getThreadProjection(remoteThreadId)).runs[0]!;
@@ -2666,13 +2668,23 @@ it.effect.each(["command", "user_input"] as const)(
           Stream.runHead,
           Effect.map(Option.getOrThrow),
         );
-        expect((yield* board.get({ id })).remoteWork?.find((w) => w.id === started)).toMatchObject({
-          status: "waiting",
-          summary: "2/2 Run integration tests",
-          pendingRequests: [
-            { requestId: request.id, kind: kind === "command" ? "approval" : "user_input" },
-          ],
-        });
+        const observed = (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+          (job) => job.id === started,
+        );
+        expect(observed?.remoteChild?.pendingRequests).toEqual([
+          { requestId: request.id, kind: kind === "command" ? "approval" : "user_input" },
+        ]);
+        expect(observed?.progress).toBe(bound ? "2/2 Run integration tests" : "2/2");
+        if (bound)
+          expect(
+            (yield* board.get({ id })).remoteWork?.find((w) => w.id === started),
+          ).toMatchObject({
+            status: "waiting",
+            summary: "2/2 Run integration tests",
+            pendingRequests: [
+              { requestId: request.id, kind: kind === "command" ? "approval" : "user_input" },
+            ],
+          });
         if (kind === "command") expect(wake.text).toContain("authorized approver");
         else expect(wake.text).toContain(box.environmentId);
         expect(wake.text).toContain(remoteThreadId);
@@ -2710,9 +2722,13 @@ it.effect.each(["command", "user_input"] as const)(
           1,
         );
         expect(parent.subagents.find((task) => task.id === started)?.result).toBeNull();
-        expect((yield* board.get({ id })).remoteWork?.find((w) => w.id === started)?.status).toBe(
-          "running",
-        );
+        expect(
+          parent.subagents.find((task) => task.id === started)?.remoteChild?.waitingForInput,
+        ).toBe(false);
+        if (bound)
+          expect((yield* board.get({ id })).remoteWork?.find((w) => w.id === started)?.status).toBe(
+            "running",
+          );
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

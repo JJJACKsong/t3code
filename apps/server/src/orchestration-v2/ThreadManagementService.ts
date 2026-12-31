@@ -1644,6 +1644,7 @@ const make = Effect.gen(function* () {
     });
     const evaluate = Effect.fn("orchestrationV2.threadManagement.evaluate")(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,
+      planChanged = false,
     ) {
       const current = yield* outcome(runs);
       // Only the runs whose work holds this wait open can ask its caller a question.
@@ -1655,6 +1656,7 @@ const make = Effect.gen(function* () {
         const { ids: pendingQuestionRequestIds, approvals: pendingApprovalRequestIds } =
           yield* blockingQuestions(delegated?.runs ?? [current.run]);
         if (
+          planChanged ||
           canonicalJsonDigest(
             [...pendingQuestionRequestIds, ...pendingApprovalRequestIds].toSorted(),
           ) !== input.questionCursor
@@ -1715,6 +1717,26 @@ const make = Effect.gen(function* () {
         );
       }),
     );
+    // Linked followers re-arm on a request snapshot. An ordinary caller must still wait for settlement.
+    const planChanges =
+      input.questionCursor !== undefined && untilDelegatedWorkSettled
+        ? orchestrator
+            .streamStoredEventsFrom({
+              threadId: input.threadId,
+              afterSequence,
+              eventType: "plan.updated",
+            })
+            .pipe(
+              Stream.mapError(loadError),
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "plan.updated" &&
+                  event.payload.kind === "todo_list" &&
+                  (event.payload.reportedByRunId ?? event.payload.runId) === targetRunId,
+              ),
+              Stream.mapEffect(() => readRuns.pipe(Effect.flatMap((runs) => evaluate(runs, true)))),
+            )
+        : Stream.empty;
     const wait = Stream.merge(
       Stream.mergeAll(
         (
@@ -1765,6 +1787,7 @@ const make = Effect.gen(function* () {
     ).pipe(
       Stream.merge(steerDeliverySettled),
       Stream.mapEffect(() => readRuns.pipe(Effect.flatMap(evaluate))),
+      Stream.merge(planChanges),
       Stream.filter((current) => current.settled),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(Math.max(1, input.timeoutMs))),

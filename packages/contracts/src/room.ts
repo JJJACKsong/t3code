@@ -5,6 +5,7 @@ import { EnvironmentAuthorizationError } from "./auth.ts";
 import {
   EnvironmentId,
   IsoDateTime,
+  MessageId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
@@ -235,8 +236,47 @@ export const ProjectRoomSeat = Schema.Struct({
 });
 export type ProjectRoomSeat = typeof ProjectRoomSeat.Type;
 
+export const ProjectRoomSeatSubagentView = Schema.Struct({
+  id: Schema.String,
+  parentId: Schema.NullOr(Schema.String),
+  title: Schema.String,
+  role: Schema.Literals(["app_owned", "provider_native", "background_task", "command", "monitor"]),
+  status: Schema.String,
+  stepSummary: Schema.NullOr(Schema.String),
+  startedAt: Schema.NullOr(IsoDateTime),
+  threadId: Schema.NullOr(ThreadId),
+  environmentId: EnvironmentId,
+  waitingForOwner: Schema.Boolean,
+  requestKind: Schema.optional(Schema.Literals(["approval", "user_input"])),
+  isRemote: Schema.Boolean,
+});
+export type ProjectRoomSeatSubagentView = typeof ProjectRoomSeatSubagentView.Type;
+
+const activityCounts = {
+  waitingOnChildren: Schema.optional(Schema.Boolean),
+  activeSubagentCount: Schema.optional(NonNegativeInt),
+};
+
+export const ProjectRoomSeatActivity = Schema.Struct({
+  ...activityCounts,
+  activeStepSummary: Schema.optional(Schema.NullOr(Schema.String)),
+  activeStartedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  activeRunId: Schema.optional(Schema.NullOr(RunId)),
+  activeMessageId: Schema.optional(Schema.NullOr(MessageId)),
+  activeSubagents: Schema.optional(
+    Schema.Array(ProjectRoomSeatSubagentView).check(Schema.isMaxLength(20)),
+  ),
+});
+export type ProjectRoomSeatActivity = typeof ProjectRoomSeatActivity.Type;
+
+export const ROOM_MILESTONE_PREFIX = "room-milestone:";
+export function isRoomMilestone(entry: Pick<ProjectRoomEntry, "kind" | "id">) {
+  return entry.kind === "system" && entry.id.startsWith(ROOM_MILESTONE_PREFIX);
+}
+
 export const ProjectRoomSeatView = Schema.Struct({
   ...ProjectRoomSeat.fields,
+  ...ProjectRoomSeatActivity.fields,
   threadTitle: Schema.String,
   projectTitle: Schema.String,
   modelSelection: Schema.NullOr(ModelSelection),
@@ -292,6 +332,45 @@ export const ProjectRoomEntry = Schema.Struct({
 });
 export type ProjectRoomEntry = typeof ProjectRoomEntry.Type;
 
+/** A legacy post may lack an environment. A known peer must never mask another peer's reply. */
+export function dedupeRoomEntriesBySourceRunId(entries: readonly ProjectRoomEntry[]) {
+  const posted = new Map<string, Set<EnvironmentId | undefined>>();
+  const key = (entry: ProjectRoomEntry) =>
+    JSON.stringify([
+      entry.roomId,
+      entry.fromSeatId ?? entry.fromHandle.toLowerCase(),
+      entry.sourceThreadId,
+      entry.sourceRunId,
+    ]);
+  for (const entry of entries) {
+    if (
+      !entry.sourceRunId ||
+      entry.fromHandle.toLowerCase() === "owner" ||
+      (entry.kind !== "agent_post" && entry.kind !== "lead_feed")
+    )
+      continue;
+    const id = key(entry);
+    const environments = posted.get(id) ?? new Set<EnvironmentId | undefined>();
+    environments.add(entry.sourceEnvironmentId);
+    posted.set(id, environments);
+  }
+  return entries.filter((entry) => {
+    if (
+      entry.kind !== "turn_summary" ||
+      !entry.sourceRunId ||
+      entry.fromHandle.toLowerCase() === "owner"
+    )
+      return true;
+    const matches = posted.get(key(entry));
+    return (
+      !matches ||
+      (entry.sourceEnvironmentId !== undefined &&
+        !matches.has(undefined) &&
+        !matches.has(entry.sourceEnvironmentId))
+    );
+  });
+}
+
 export const ProjectRoomSnapshot = Schema.Struct({
   room: ProjectRoom,
   seats: Schema.Array(ProjectRoomSeatView),
@@ -305,6 +384,7 @@ export const ProjectRoomSnapshot = Schema.Struct({
 export type ProjectRoomSnapshot = typeof ProjectRoomSnapshot.Type;
 
 export const ProjectRoomSeatSummary = Schema.Struct({
+  ...activityCounts,
   seatId: RoomSeatId,
   handle: RoomHandle,
   name: Schema.String,
@@ -322,6 +402,8 @@ export const ProjectRoomSummary = Schema.Struct({
   room: ProjectRoom,
   seatCount: NonNegativeInt,
   workingCount: NonNegativeInt,
+  activeSubagentCount: Schema.optional(NonNegativeInt),
+  waitingOnChildrenCount: Schema.optional(NonNegativeInt),
   attentionCount: NonNegativeInt,
   ownerUnreadCount: NonNegativeInt,
   latestSeq: NonNegativeInt,

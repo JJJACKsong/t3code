@@ -19892,7 +19892,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
         if (
           !task?.remoteChild ||
-          task.taskboardTaskId === undefined ||
           task.result !== null ||
           (canonicalJsonDigest(task.remoteChild.pendingRequests ?? []) ===
             canonicalJsonDigest(command.pendingRequests ?? []) &&

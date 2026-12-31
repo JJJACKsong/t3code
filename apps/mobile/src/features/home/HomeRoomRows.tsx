@@ -32,6 +32,8 @@ import {
 } from "../threads/thread-list-row-appearance";
 import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 import { threadHasUnseenCompletion } from "@t3tools/client-runtime/state/thread-list";
+import { RoomMemberRow } from "./RoomMemberRow";
+import { roomOverview } from "./homeRoomActivity";
 import type { HomeSection } from "./homeGroupFirstList";
 
 const MAX_PROJECT_BADGES = 3;
@@ -242,11 +244,12 @@ export const HomeRoomCardRow = memo(function HomeRoomCardRow(props: {
         },
       }),
     );
-  const frame = useThreadListCardFrame(props.cardGroupPosition, card.status === "attention");
   const look = CARD_LOOKS[card.status];
-  const summary = TONE_ORDER.flatMap((tone) =>
-    card.toneCounts[tone] > 0 ? [m(TONE_COUNT_LABELS[tone](card.toneCounts[tone]))] : [],
-  );
+  const summary = expanded
+    ? [roomOverview(card, m)]
+    : TONE_ORDER.flatMap((tone) =>
+        card.toneCounts[tone] > 0 ? [m(TONE_COUNT_LABELS[tone](card.toneCounts[tone]))] : [],
+      );
   const seatCount = card.members.length + 1;
   const toggleLabel = expanded
     ? gt({ context: "verb, hides a room's member threads" })`Collapse`
@@ -259,7 +262,14 @@ export const HomeRoomCardRow = memo(function HomeRoomCardRow(props: {
       )}`;
   const toggle = () => props.onToggle(card.key);
   return (
-    <View testID={`home-room-card-${card.key}`} style={frame.containerStyle}>
+    <View
+      testID={`home-room-card-${card.key}`}
+      className={cn(
+        "mx-3 mt-3 overflow-hidden rounded-t-2xl border border-border-subtle",
+        props.cardGroupPosition === "solo" ? "rounded-b-2xl" : "border-b-0",
+        card.status === "attention" && "border-warning-border",
+      )}
+    >
       <RowPressable
         accessibilityRole="button"
         accessibilityLabel={[card.title, m(look?.label ?? IDLE_LABEL), ...summary, timeLabel]
@@ -268,15 +278,14 @@ export const HomeRoomCardRow = memo(function HomeRoomCardRow(props: {
         // VoiceOver cannot focus the toggle inside the accessible row.
         accessibilityActions={[
           { name: "process", label: chatLabel },
-          ...(seatCount > 1 ? [{ name: "toggleSeats", label: toggleLabel }] : []),
+          { name: "toggleSeats", label: toggleLabel },
         ]}
         onAccessibilityAction={(event) => {
           if (event.nativeEvent.actionName === "process") props.onOpenSeat(card.lead);
           if (event.nativeEvent.actionName === "toggleSeats") toggle();
         }}
         onPress={openChat}
-        className={cn(frame.className, "active:opacity-70")}
-        style={frame.style}
+        className="bg-card active:opacity-70"
       >
         <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>
           <View className="flex-row items-center gap-2">
@@ -313,31 +322,26 @@ export const HomeRoomCardRow = memo(function HomeRoomCardRow(props: {
             >
               <AppText className="text-xs font-t3-medium text-link">{chatLabel}</AppText>
             </Pressable>
-            {seatCount > 1 ? (
-              <Pressable
-                testID={`home-room-toggle-${card.key}`}
-                accessibilityRole="button"
-                accessibilityState={{ expanded }}
-                onPress={toggle}
-                // Reaches into the row's padding for a full touch target without adding height.
-                className="-my-2.5 -mr-3 shrink-0 flex-row items-center gap-1 py-2.5 pl-4 pr-3 active:opacity-60"
-                hitSlop={TOGGLE_TOUCH_SLOP}
-              >
-                <AppText className="text-xs font-t3-medium text-foreground-secondary">
-                  {toggleLabel}
-                </AppText>
-                <SymbolView
-                  name="chevron.down"
-                  size={12}
-                  type="monochrome"
-                  tintColorClassName="accent-foreground-muted"
-                  style={{ transform: [{ rotate: expanded ? "180deg" : "0deg" }] }}
-                />
-              </Pressable>
-            ) : null}
+            <Pressable
+              testID={`home-room-toggle-${card.key}`}
+              accessibilityRole="button"
+              accessibilityLabel={toggleLabel}
+              accessibilityState={{ expanded }}
+              onPress={toggle}
+              // Reaches into the row's padding for a full touch target without adding height.
+              className="-my-3 -mr-3 min-h-12 min-w-12 shrink-0 items-center justify-center active:opacity-60"
+              hitSlop={TOGGLE_TOUCH_SLOP}
+            >
+              <SymbolView
+                name="chevron.down"
+                size={12}
+                type="monochrome"
+                tintColorClassName="accent-foreground-muted"
+                style={{ transform: [{ rotate: expanded ? "180deg" : "0deg" }] }}
+              />
+            </Pressable>
           </View>
         </View>
-        {frame.divider}
       </RowPressable>
     </View>
   );
@@ -357,6 +361,19 @@ export const HomeRoomSeatRow = memo(function HomeRoomSeatRow(props: {
   const { seat, timeLabel } = props;
   const { projectIconSize } = useThreadRowMetrics();
   const frame = useThreadListCardFrame(props.cardGroupPosition, props.roomNeedsUser);
+  if (props.roomTitle === null) {
+    return (
+      <View
+        className={cn(
+          "mx-3 overflow-hidden border-x border-border-subtle",
+          props.cardGroupPosition === "last" && "rounded-b-2xl border-b",
+          props.roomNeedsUser && "border-warning-border",
+        )}
+      >
+        <RoomMemberRow seat={seat} onOpenSeat={props.onOpenSeat} />
+      </View>
+    );
+  }
   const project =
     seat.thread &&
     props.projectByKey.get(scopedProjectKey(seat.thread.environmentId, seat.thread.projectId));
@@ -385,8 +402,6 @@ export const HomeRoomSeatRow = memo(function HomeRoomSeatRow(props: {
             "min-h-13 flex-row items-center gap-2",
             THREAD_LIST_ROW_CONTENT_CLASS_NAME,
             "py-2",
-            // iOS rows have no card around them, so the indent alone shows whose seats these are.
-            props.roomTitle === null && "ios:pl-9",
           )}
         >
           {project ? (

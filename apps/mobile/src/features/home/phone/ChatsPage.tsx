@@ -1,3 +1,4 @@
+import { roomOverview } from "../homeRoomActivity";
 import type { LegendListState } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { useAtomValue } from "@effect/atom-react";
@@ -293,6 +294,7 @@ export function ChatsPage(props: {
       ) : item.type === "home-room" ? (
         <ChatRoomRow
           card={item.card}
+          overview={item.expanded ? roomOverview(item.card, m) : null}
           now={data.now}
           timeLabel={item.timeLabel}
           expanded={item.expanded}
