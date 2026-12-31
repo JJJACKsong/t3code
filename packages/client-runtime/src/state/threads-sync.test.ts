@@ -64,7 +64,7 @@ import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import { makeEnvironmentThreadState, saveLatestThreadPage } from "./environmentThreads.ts";
-import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
+import { MAX_IDLE_THREAD_RESUMES, THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
@@ -2264,6 +2264,75 @@ describe("EnvironmentThreads", () => {
       yield* threads.saveLatestPage(ref);
       expect(yield* Ref.get(harness.loaderCalls)).toBe(loads + 1);
     }),
+  );
+
+  it.effect(
+    "evicts the oldest idle resume past the LRU cap of 4 while protecting active threads",
+    () =>
+      Effect.gen(function* () {
+        expect(THREAD_SNAPSHOT_IDLE_TTL_MS).toBe(2 * 60_000);
+        expect(MAX_IDLE_THREAD_RESUMES).toBe(4);
+        const harness = yield* makeHarness({
+          socketSnapshots: true,
+          httpSnapshot: {
+            _tag: "present",
+            snapshot: { snapshotSequence: 11, projection: BASE_PROJECTION },
+            history: { historyCursor: "cursor", hasMoreHistory: true },
+          },
+        });
+        yield* awaitSubscriptionCount(harness, 1);
+        const threads = yield* harness.threads;
+        const refFor = (id: string) => ({
+          environmentId: TARGET.environmentId,
+          threadId: ThreadId.make(id),
+        });
+        const openAndClose = (id: string) =>
+          Effect.scoped(threads.changes(refFor(id)).pipe(Stream.runHead));
+        const isEvicted = (id: string) =>
+          Effect.gen(function* () {
+            const before = yield* Ref.get(harness.loaderCalls);
+            yield* threads.saveLatestPage(refFor(id));
+            return (yield* Ref.get(harness.loaderCalls)) > before;
+          });
+
+        // Hold one active thread open for the whole test (THREAD_ID gets the real snapshot).
+        const activeScope = yield* Scope.make();
+        const activeLive = yield* Deferred.make<void>();
+        yield* threads.changes(refFor(THREAD_ID)).pipe(
+          Stream.runForEach((value) =>
+            value.status === "live" ? Deferred.succeed(activeLive, undefined) : Effect.void,
+          ),
+          Effect.forkIn(activeScope),
+        );
+        yield* Deferred.await(activeLive);
+
+        for (const id of ["idle-1", "idle-2", "idle-3", "idle-4"]) {
+          yield* openAndClose(id);
+        }
+        expect(yield* isEvicted("idle-1")).toBe(false);
+        expect(yield* isEvicted("idle-4")).toBe(false);
+        expect(yield* isEvicted(THREAD_ID)).toBe(false);
+
+        // Closing a 5th idle thread evicts idle-1, never the active thread.
+        yield* openAndClose("idle-5");
+        expect(yield* isEvicted("idle-1")).toBe(true);
+        expect(yield* isEvicted("idle-2")).toBe(false);
+        expect(yield* isEvicted(THREAD_ID)).toBe(false);
+
+        // Touching idle-2 promotes it past idle-3; closing idle-6 evicts idle-3.
+        yield* openAndClose("idle-2");
+        yield* openAndClose("idle-6");
+        expect(yield* isEvicted("idle-2")).toBe(false);
+        expect(yield* isEvicted("idle-3")).toBe(true);
+        expect(yield* isEvicted(THREAD_ID)).toBe(false);
+
+        // Reopening the evicted thread recovers cleanly.
+        yield* openAndClose("idle-1");
+        expect(yield* isEvicted("idle-1")).toBe(false);
+        expect(yield* isEvicted("idle-4")).toBe(true);
+
+        yield* Scope.close(activeScope, Exit.void);
+      }),
   );
 
   it.effect("saves a finished thread's latest page only while nothing holds the thread", () =>

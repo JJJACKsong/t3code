@@ -1213,6 +1213,40 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       }),
   );
 
+  it.effect("recovers a stalled worker from its last delivered sequence and continues live", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:worker-catch-up"), now);
+      const [created] = yield* sink.write({
+        events: [threadCreatedEvent("event:worker-catch-up:created", thread)],
+      });
+      const pull = yield* Stream.toPull(sink.stream({ threadId: thread.id }));
+      assert.equal((yield* pull)[0].sequence, created!.sequence);
+      const update = (i: number) => ({
+        id: EventId.make(`event:worker-catch-up:${i}`),
+        type: "thread.metadata-updated" as const,
+        threadId: thread.id,
+        occurredAt: now,
+        payload: { ...thread, title: `Updated ${i}` },
+      });
+      const written = yield* sink.write({
+        events: Array.from({ length: 2050 }, (_, i) => update(i)),
+      });
+      const seen: number[] = [];
+      const first = yield* pull;
+      assert.isAtMost(first.length, 256);
+      seen.push(...first.map((event) => event.sequence));
+      const [tail] = yield* sink.write({ events: [update(2050)] });
+      while (seen.length <= written.length)
+        seen.push(...(yield* pull).map((event) => event.sequence));
+      assert.deepEqual(
+        seen,
+        [...written, tail!].map((event) => event.sequence),
+      );
+    }),
+  );
+
   it.effect("filters worker replay and live queues without losing matching events", () =>
     Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;

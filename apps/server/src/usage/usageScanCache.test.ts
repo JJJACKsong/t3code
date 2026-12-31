@@ -221,7 +221,9 @@ describe("scan cache round trip", () => {
         record({ model: "<synthetic>", dedupeKey: "msg_tail:" }),
       ],
     });
-    const restored = decodeScanCache(parse(makeScanCacheWriter()(cached, {})), TEST_FORMAT_MAP);
+    const snapshot = parse(makeScanCacheWriter()(cached, {}));
+    const restored = decodeScanCache(snapshot, TEST_FORMAT_MAP, Object.keys(snapshot.files));
+    expect(Object.keys(snapshot.files)).toEqual([]);
 
     expect(restored.size).toBe(5);
     expect(restored).toEqual(original);

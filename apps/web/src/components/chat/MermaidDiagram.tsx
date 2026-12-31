@@ -42,52 +42,73 @@ function detectDiagramType(pele: Pele, source: string): DiagramType | null {
   }
 }
 
+export const MAX_MERMAID_MATH_CACHE_ENTRIES = 200;
+
+export function createBoundedMathResolver(
+  renderToString: (tex: string) => string,
+  maxEntries = MAX_MERMAID_MATH_CACHE_ENTRIES,
+): MathResolver {
+  const typeset = new Map<string, ReturnType<MathResolver>>();
+  let probe: HTMLDivElement | null = null;
+  // Pele calls this on every layout, including resizes.
+  return (tex, size) => {
+    const key = `${size}:${tex}`;
+    if (typeset.has(key)) {
+      const cached = typeset.get(key);
+      typeset.delete(key);
+      typeset.set(key, cached);
+      return cached;
+    }
+    let markup: ReturnType<MathResolver> = null;
+    try {
+      if (!probe) {
+        probe = document.createElement("div");
+        probe.style.cssText =
+          "position:absolute;left:-9999px;visibility:hidden;display:inline-block;white-space:nowrap";
+        document.body.append(probe);
+      }
+      probe.style.fontSize = `${size}px`;
+      probe.innerHTML = renderToString(tex);
+      const expression = probe.querySelector("math");
+      // The annotation repeats the TeX source; the sanitizer would keep its text.
+      expression?.querySelector("annotation")?.remove();
+      if (expression) {
+        const { width, height } = expression.getBoundingClientRect();
+        markup = { html: expression.outerHTML, width, height };
+      }
+    } catch {
+      // Unsupported TeX stays readable as its source.
+    } finally {
+      if (probe) probe.innerHTML = "";
+    }
+    if (typeset.size >= maxEntries) {
+      const oldestKey = typeset.keys().next().value;
+      if (oldestKey !== undefined) typeset.delete(oldestKey);
+    }
+    typeset.set(key, markup);
+    return markup;
+  };
+}
+
 let mathLoad: Promise<MathResolver | null> | null = null;
 
 // Pele has no typesetter, so $$...$$ labels go through the KaTeX the chat
 // already uses for math. It only loads for diagrams that contain math.
 function loadMath(): Promise<MathResolver | null> {
   mathLoad ??= import("katex").then(
-    ({ default: katex }) => {
-      const typeset = new Map<string, ReturnType<MathResolver>>();
-      let probe: HTMLDivElement | null = null;
-      // Pele calls this on every layout, including resizes.
-      return (tex, size) => {
-        const key = `${size}:${tex}`;
-        if (typeset.has(key)) return typeset.get(key);
-        let markup: ReturnType<MathResolver> = null;
-        try {
-          if (!probe) {
-            probe = document.createElement("div");
-            probe.style.cssText =
-              "position:absolute;left:-9999px;visibility:hidden;display:inline-block;white-space:nowrap";
-            document.body.append(probe);
-          }
-          probe.style.fontSize = `${size}px`;
-          probe.innerHTML = katex.renderToString(tex, {
-            displayMode: true,
-            output: "mathml",
-            throwOnError: true,
-            // No \href, \url, \htmlClass, or other commands that emit active HTML.
-            trust: false,
-            strict: "ignore",
-            maxSize: 20,
-            maxExpand: 1000,
-          });
-          const expression = probe.querySelector("math");
-          // The annotation repeats the TeX source; the sanitizer would keep its text.
-          expression?.querySelector("annotation")?.remove();
-          if (expression) {
-            const { width, height } = expression.getBoundingClientRect();
-            markup = { html: expression.outerHTML, width, height };
-          }
-        } catch {
-          // Unsupported TeX stays readable as its source.
-        }
-        typeset.set(key, markup);
-        return markup;
-      };
-    },
+    ({ default: katex }) =>
+      createBoundedMathResolver((tex) =>
+        katex.renderToString(tex, {
+          displayMode: true,
+          output: "mathml",
+          throwOnError: true,
+          // No \href, \url, \htmlClass, or other commands that emit active HTML.
+          trust: false,
+          strict: "ignore",
+          maxSize: 20,
+          maxExpand: 1000,
+        }),
+      ),
     () => null,
   );
   return mathLoad;

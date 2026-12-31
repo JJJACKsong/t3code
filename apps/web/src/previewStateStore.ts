@@ -9,6 +9,8 @@ import type {
 } from "@t3tools/contracts/preview";
 import * as Atom from "effect/reactivity/Atom";
 
+import { useBrowserSurfaceStore } from "./browser/browserSurfaceStore";
+import { previewRuntimeTabId } from "./browser/previewRuntimeTabId";
 import { PREVIEW_RECENT_URL_LIMIT } from "./components/preview/previewConstants";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
@@ -62,9 +64,11 @@ const emptyPreviewStateAtom = Atom.make<ThreadPreviewState>(EMPTY_THREAD_PREVIEW
   Atom.withLabel("preview:empty-thread"),
 );
 
+export const PREVIEW_THREAD_STATE_IDLE_TTL_MS = 5 * 60_000;
+
 export const previewStateAtom = Atom.family((threadKey: string) =>
   Atom.make<ThreadPreviewState>(EMPTY_THREAD_PREVIEW_STATE).pipe(
-    Atom.keepAlive,
+    Atom.setIdleTTL(PREVIEW_THREAD_STATE_IDLE_TTL_MS),
     Atom.withLabel(`preview:thread:${threadKey}`),
   ),
 );
@@ -110,6 +114,64 @@ function syncActivePreviewThread(threadKey: string, state: ThreadPreviewState): 
   });
 }
 
+const idleCleanupTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function isPreviewThreadIdle(state: ThreadPreviewState): boolean {
+  return (
+    Object.keys(state.sessions).length === 0 &&
+    state.suppressedTabIds.size === 0 &&
+    state.closingTabIds.size === 0
+  );
+}
+
+function clearIdleCleanupTimer(threadKey: string): void {
+  const existing = idleCleanupTimers.get(threadKey);
+  if (existing === undefined) return;
+  clearTimeout(existing);
+  idleCleanupTimers.delete(threadKey);
+}
+
+function syncIdlePreviewThreadCleanup(threadKey: string, state: ThreadPreviewState): void {
+  if (!isPreviewThreadIdle(state)) {
+    clearIdleCleanupTimer(threadKey);
+    return;
+  }
+  if (idleCleanupTimers.has(threadKey)) return;
+  const timer = setTimeout(() => {
+    idleCleanupTimers.delete(threadKey);
+    const current = appAtomRegistry.get(previewStateAtom(threadKey));
+    if (!isPreviewThreadIdle(current)) return;
+    appAtomRegistry.set(previewStateAtom(threadKey), EMPTY_THREAD_PREVIEW_STATE);
+    appAtomRegistry.update(activePreviewThreadKeysAtom, (active) => {
+      if (!active.keys.has(threadKey)) return active;
+      const next = new Set(active.keys);
+      next.delete(threadKey);
+      return { keys: next };
+    });
+    appAtomRegistry.update(previewThreadRefsAtom, (refs) => {
+      if (!refs.has(threadKey)) return refs;
+      const next = new Map(refs);
+      next.delete(threadKey);
+      return next;
+    });
+  }, PREVIEW_THREAD_STATE_IDLE_TTL_MS);
+  idleCleanupTimers.set(threadKey, timer);
+}
+
+function deleteRemovedBrowserSurfaces(
+  ref: ScopedThreadRef,
+  previous: ThreadPreviewState,
+  next: ThreadPreviewState,
+): void {
+  const epochChanged = previous.serverEpoch !== next.serverEpoch;
+  const surfaceStore = useBrowserSurfaceStore.getState();
+  for (const tabId of Object.keys(previous.sessions)) {
+    if (epochChanged || !(tabId in next.sessions)) {
+      surfaceStore.deleteTab(previewRuntimeTabId(ref, previous.serverEpoch, tabId));
+    }
+  }
+}
+
 function updateThreadPreviewState(
   ref: ScopedThreadRef,
   update: (current: ThreadPreviewState) => ThreadPreviewState,
@@ -120,12 +182,18 @@ function updateThreadPreviewState(
     refs.has(threadKey) ? refs : new Map(refs).set(threadKey, ref),
   );
   const atom = previewStateAtom(threadKey);
-  let nextState = appAtomRegistry.get(atom);
+  let previousState = appAtomRegistry.get(atom);
+  let nextState = previousState;
   const changed = appAtomRegistry.modify(atom, (current) => {
+    previousState = current;
     nextState = update(current);
     return [nextState !== current, nextState];
   });
-  if (changed) syncActivePreviewThread(threadKey, nextState);
+  if (changed) {
+    deleteRemovedBrowserSurfaces(ref, previousState, nextState);
+    syncActivePreviewThread(threadKey, nextState);
+  }
+  syncIdlePreviewThreadCleanup(threadKey, nextState);
 }
 
 const dedupeRecentUrls = (existing: string[], url: string): string[] => {
@@ -576,6 +644,8 @@ export function clearThreadPreviewState(ref: ScopedThreadRef): void {
 }
 
 export function resetPreviewStateForTests(): void {
+  for (const timer of idleCleanupTimers.values()) clearTimeout(timer);
+  idleCleanupTimers.clear();
   for (const threadKey of appAtomRegistry.get(previewThreadRefsAtom).keys()) {
     appAtomRegistry.set(previewStateAtom(threadKey), EMPTY_THREAD_PREVIEW_STATE);
   }

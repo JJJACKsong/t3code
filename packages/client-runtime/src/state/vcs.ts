@@ -41,8 +41,10 @@ import {
 } from "./vcsRefInvalidation.ts";
 import * as VcsStatuses from "./vcsStatuses.ts";
 
-// Share freshness across search and pagination keys, but keep it local to this registry.
-const serverRefsRevisionAtom = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
+// Share freshness across search and pagination keys, and let idle repos expire cleanly.
+const serverRefsRevisionAtom = Atom.family((_key: string) =>
+  Atom.make(0).pipe(Atom.setIdleTTL(5 * 60_000)),
+);
 
 type VcsRefsTarget = {
   readonly environmentId: EnvironmentId;

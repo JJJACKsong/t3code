@@ -211,17 +211,39 @@ function canRecompress(): boolean {
   );
 }
 
+export const IMAGE_WORKER_IDLE_TTL_MS = 45_000;
+
 let imageWorker: Worker | null = null;
 let imageWorkerUnavailable = false;
+let imageWorkerIdleTimer: ReturnType<typeof setTimeout> | undefined;
 let nextImageWorkerId = 0;
 const pendingImageWorkerTasks = new Map<number, (response: ImageWorkerResponse | null) => void>();
+
+function clearImageWorkerIdleTimer() {
+  if (imageWorkerIdleTimer === undefined) return;
+  clearTimeout(imageWorkerIdleTimer);
+  imageWorkerIdleTimer = undefined;
+}
+
+function scheduleImageWorkerIdleTermination() {
+  clearImageWorkerIdleTimer();
+  if (!imageWorker || pendingImageWorkerTasks.size > 0) return;
+  imageWorkerIdleTimer = setTimeout(() => {
+    imageWorkerIdleTimer = undefined;
+    if (pendingImageWorkerTasks.size > 0 || !imageWorker) return;
+    imageWorker.terminate();
+    imageWorker = null;
+  }, IMAGE_WORKER_IDLE_TTL_MS);
+}
 
 function settleImageWorkerTask(id: number, response: ImageWorkerResponse | null) {
   pendingImageWorkerTasks.get(id)?.(response);
   pendingImageWorkerTasks.delete(id);
+  if (pendingImageWorkerTasks.size === 0) scheduleImageWorkerIdleTermination();
 }
 
 function startImageWorker(): Worker | null {
+  clearImageWorkerIdleTimer();
   if (imageWorker || imageWorkerUnavailable || typeof Worker !== "function") return imageWorker;
   try {
     imageWorker = new Worker(new URL("./imageCompression.worker.ts", import.meta.url), {
@@ -235,6 +257,7 @@ function startImageWorker(): Worker | null {
     settleImageWorkerTask(event.data.id, event.data),
   );
   imageWorker.addEventListener("error", () => {
+    clearImageWorkerIdleTimer();
     imageWorkerUnavailable = true;
     imageWorker?.terminate();
     imageWorker = null;
@@ -254,6 +277,7 @@ async function runInImageWorker<Task extends ImageWorkerTask>(
 ): Promise<{ value: ImageWorkerResults[Task["kind"]] } | null> {
   const worker = startImageWorker();
   if (!worker) return null;
+  clearImageWorkerIdleTimer();
   const id = nextImageWorkerId++;
   const response = await new Promise<ImageWorkerResponse | null>((resolve) => {
     pendingImageWorkerTasks.set(id, resolve);
@@ -270,7 +294,13 @@ export const encodeCanvas: EncodeCanvas = async (canvas, colorSpace, quality, mi
     canvas instanceof OffscreenCanvas &&
     startImageWorker()
   ) {
-    const bitmap = await createImageBitmap(canvas);
+    let bitmap: ImageBitmap;
+    try {
+      bitmap = await createImageBitmap(canvas);
+    } catch (error) {
+      scheduleImageWorkerIdleTermination();
+      throw error;
+    }
     // The worker may have failed during the snapshot; then this falls back below.
     const encoded = await runInImageWorker(
       { kind: "encode", bitmap, colorSpace, mimeType, quality },

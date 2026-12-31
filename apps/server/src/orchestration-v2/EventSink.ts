@@ -30,6 +30,7 @@ import type * as Statement from "effect/sql/Statement";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as RcMap from "effect/RcMap";
 import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
@@ -371,21 +372,58 @@ const layerBase: Layer.Layer<
       OrchestrationV2DomainEvent["type"],
       PubSub.PubSub<OrchestrationV2StoredEvent>
     >();
+    type Channel = PubSub.PubSub<OrchestrationV2StoredEvent>;
+    type Batch = ReadonlyArray<OrchestrationV2StoredEvent>;
+    // RPC buffers fail on overflow. Workers must stay subscribed, so an overwhelmed worker
+    // retains only a commit cursor and catches up from the store on its next pull.
+    const workers = new WeakMap<Channel, Set<(events: Batch) => void>>();
+    const subscribeWorker = Effect.fn("EventSink.subscribeWorker")(function* (channel: Channel) {
+      const wake = yield* Queue.dropping<void>(1);
+      let pending: OrchestrationV2StoredEvent[] = [];
+      let replayThrough: number | undefined;
+      const offer = (events: Batch) => {
+        if (replayThrough !== undefined || pending.length + events.length > 2048) {
+          pending = [];
+          replayThrough = events[events.length - 1]!.sequence;
+        } else {
+          pending.push(...events);
+        }
+        Queue.offerUnsafe(wake, undefined);
+      };
+      const listeners = workers.get(channel) ?? new Set<(events: Batch) => void>();
+      workers.set(channel, listeners);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => listeners.add(offer)),
+        () => Effect.sync(() => listeners.delete(offer)),
+      );
+      return Queue.take(wake).pipe(
+        Effect.map(() => {
+          const batch = replayThrough ?? pending;
+          pending = [];
+          replayThrough = undefined;
+          return batch;
+        }),
+      );
+    });
+    const publishBatch = (channel: Channel, events: Batch) => {
+      const listeners = workers.get(channel);
+      if (listeners) for (const offer of listeners) offer(events);
+      return PubSub.publishAll(channel, events);
+    };
     const publishLiveEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2StoredEvent>) {
         if (events.length === 0) return;
-        yield* PubSub.publishAll(liveEvents, events);
+        yield* publishBatch(liveEvents, events);
         const withTurnItems = reactorBatch("withTurnItems", events);
         if (withTurnItems.length > 0) {
-          yield* PubSub.publishAll(liveReactorEvents.withTurnItems, withTurnItems);
+          yield* publishBatch(liveReactorEvents.withTurnItems, withTurnItems);
           const lifecycle = reactorBatch("lifecycle", withTurnItems);
-          if (lifecycle.length > 0)
-            yield* PubSub.publishAll(liveReactorEvents.lifecycle, lifecycle);
+          if (lifecycle.length > 0) yield* publishBatch(liveReactorEvents.lifecycle, lifecycle);
         }
         for (const [type, pubsub] of liveEventsByType) {
           const matched = events.filter((stored) => stored.event.type === type);
-          if (matched.length > 0) yield* PubSub.publishAll(pubsub, matched);
+          if (matched.length > 0) yield* publishBatch(pubsub, matched);
         }
         if (!events.some((stored) => threadChannelCounts.has(stored.event.threadId))) return;
         // Only subscribers create a channel. Borrow it for this publication if it exists.
@@ -397,7 +435,7 @@ const layerBase: Layer.Layer<
             )) {
               if (!threadChannelCounts.has(threadId)) continue;
               const channel = yield* RcMap.getOption(liveEventsByThread, threadId);
-              if (Option.isSome(channel)) yield* PubSub.publishAll(channel.value, batch);
+              if (Option.isSome(channel)) yield* publishBatch(channel.value, batch);
             }
           }),
         );
@@ -1480,9 +1518,9 @@ const layerBase: Layer.Layer<
         (input?.threadId === undefined || stored.event.threadId === input.threadId) &&
         (input?.eventType === undefined || stored.event.type === input.eventType) &&
         (reactor === undefined || reactorEventStreamIncludes(reactor, stored));
-      const replay = (throughSequence: number) =>
+      const replay = (throughSequence: number, from = afterSequence) =>
         catchUp({
-          afterSequence,
+          afterSequence: from,
           throughSequence,
           ...(input?.threadId === undefined ? {} : { threadId: input.threadId }),
           ...(input?.eventType === undefined ? {} : { eventType: input.eventType }),
@@ -1493,15 +1531,12 @@ const layerBase: Layer.Layer<
           ? replayed.pipe(Stream.map(projectStoredEventForWire))
           : replayed;
       }
-      const subscribe = Effect.gen(function* () {
+      const getChannel = Effect.gen(function* () {
         if (input?.threadId !== undefined) {
-          const channel = yield* RcMap.get(liveEventsByThread, input.threadId);
-          return yield* PubSub.subscribe(channel);
+          return yield* RcMap.get(liveEventsByThread, input.threadId);
         }
         if (input?.eventType === undefined) {
-          return yield* PubSub.subscribe(
-            reactor === undefined ? liveEvents : liveReactorEvents[reactor],
-          );
+          return reactor === undefined ? liveEvents : liveReactorEvents[reactor];
         }
         let pubsub = liveEventsByType.get(input.eventType);
         if (pubsub === undefined) {
@@ -1509,11 +1544,11 @@ const layerBase: Layer.Layer<
           pubsub = liveEventsByType.get(input.eventType) ?? created;
           liveEventsByType.set(input.eventType, pubsub);
         }
-        return yield* PubSub.subscribe(pubsub);
+        return pubsub;
       });
       if (input?.bounded === true) {
         return replayAndBufferProjectedLiveEvents({
-          subscribe,
+          subscribe: getChannel.pipe(Effect.flatMap(PubSub.subscribe)),
           latestSequence: eventStore.latestSequence(),
           afterSequence,
           filter: matches,
@@ -1523,16 +1558,23 @@ const layerBase: Layer.Layer<
       }
       return Stream.unwrap(
         Effect.gen(function* () {
-          const subscription = yield* subscribe;
+          const take = yield* subscribeWorker(yield* getChannel);
           const highWater = yield* eventStore.latestSequence();
-          const fresh = Stream.fromSubscription(subscription).pipe(
-            Stream.filter((stored) => stored.sequence > Math.max(highWater, afterSequence)),
+          let delivered = Math.max(highWater, afterSequence);
+          const live = Stream.fromEffectRepeat(take).pipe(
+            Stream.flatMap((batch) => {
+              const from = delivered;
+              if (typeof batch === "number") {
+                if (batch <= from) return Stream.empty;
+                delivered = batch;
+                return replay(batch, from);
+              }
+              delivered = Math.max(from, batch.at(-1)?.sequence ?? from);
+              return Stream.fromIterable(batch).pipe(
+                Stream.filter((event) => event.sequence > from && matches(event)),
+              );
+            }),
           );
-          // Unscoped subscriptions read a channel that already holds exactly what they match.
-          const live =
-            input?.threadId === undefined && input?.eventType === undefined
-              ? fresh
-              : fresh.pipe(Stream.filter(matches));
           return Stream.concat(replay(highWater), live);
         }),
       );

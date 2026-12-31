@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { useState } from "react";
 import { userEvent } from "vite-plus/test/browser";
-import { render } from "../../../test/render";
+import { fakeTimers, render } from "../../../test/render";
 import "~/index.css";
 
 // Vite serves the worker module through its transform with an inline source map (6.8 MB for
@@ -45,7 +45,12 @@ vi.mock(import("./pdfDocument"), async (importOriginal) => {
 });
 
 import PdfViewer, { type PdfViewState } from "./PdfViewer";
-import { readPdfBinaryAsset } from "./pdfDocument";
+import {
+  readPdfBinaryAsset,
+  openPdf,
+  PDF_CANVAS_MAX_AREA_BYTES,
+  PDF_WORKER_IDLE_TTL_MS,
+} from "./pdfDocument";
 
 // Page 1 is a short banner whose title is drawn in two runs with a font change, so pdf.js
 // splits it into two text spans. Page 2 is a letter page rotated a quarter turn.
@@ -392,4 +397,39 @@ it("decodes inlined PDF binary assets without fetch, which desktop's CSP blocks 
 
   expect(await readPdfBinaryAsset(dataUrl, "cmaps")).toEqual(bytes);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("zeroes rendered PDF page canvases on unmount and recycles the idle shared PDFWorker", async () => {
+  expect(PDF_CANVAS_MAX_AREA_BYTES).toBe(16 * 1024 * 1024);
+  const url = URL.createObjectURL(testPdf());
+  try {
+    const container = document.createElement("div");
+    container.style.cssText = "display:flex;width:500px;height:600px";
+    const screen = await render(<PdfViewer src={url} title="Cleanup PDF" />, { container });
+    await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
+    const canvas = await vi.waitFor(() => {
+      const node = screen.container.querySelector<HTMLCanvasElement>(
+        'canvas[aria-label="Page 1"]',
+      )!;
+      expect(node.width).toBeGreaterThan(0);
+      expect(node.height).toBeGreaterThan(0);
+      return node;
+    });
+
+    await screen.unmount();
+    expect(canvas.width).toBe(0);
+    expect(canvas.height).toBe(0);
+
+    // After the idle TTL expires with no active documents, the worker is destroyed and recreated on reopen.
+    using _timers = fakeTimers();
+    const task1 = openPdf(await (await testPdf()).arrayBuffer());
+    task1.promise.catch(() => {});
+    await task1.destroy();
+    await vi.advanceTimersByTimeAsync(PDF_WORKER_IDLE_TTL_MS);
+    const task2 = openPdf(await (await testPdf()).arrayBuffer());
+    task2.promise.catch(() => {});
+    await task2.destroy();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 });

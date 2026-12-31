@@ -426,14 +426,16 @@ describe("readAntigravityUsage", () => {
         const reloadCache = (source: ReturnType<typeof makeAntigravityUsageCache>) => {
           const next = makeAntigravityUsageCache();
           for (const [canonical, entry] of decodeAntigravityUsageCache(
-            JSON.parse(encodeAntigravityUsageCache(source)),
+            JSON.parse([...encodeAntigravityUsageCache(source)].join("")),
           )) {
             next.databases.set(canonical, entry);
           }
           return next;
         };
 
-        const encodedPayload = JSON.parse(encodeAntigravityUsageCache(firstCache)) as {
+        const encodedPayload = JSON.parse(
+          [...encodeAntigravityUsageCache(firstCache)].join(""),
+        ) as {
           readonly databases: Record<string, { readonly c?: unknown[][] }>;
         };
         const reloadedCache = reloadCache(firstCache);
@@ -700,16 +702,29 @@ describe("readAntigravityUsage", () => {
       const after = yield* readAntigravityUsage(dir, 0, cache);
       assert.deepStrictEqual(after.errors, []);
       assert.deepStrictEqual(records(after), before);
+      const compact = [...encodeAntigravityUsageCache(cache)].join("");
+      const legacy = JSON.parse(compact) as { databases: Record<string, { c: unknown[][] }> };
+      const row = Object.values(legacy.databases)[0]!.c[0]!;
+      assert.strictEqual(row[8], null);
+      row[8] = before[0]!.dedupeKey;
+      assert.isBelow(compact.length, JSON.stringify(legacy).length);
+      const old = [...row];
+      old[0] = 100;
+      old[8] = "expired";
+      old[12] = ["expired"];
+      Object.values(legacy.databases)[0]!.c.push(old);
       const reloaded = makeAntigravityUsageCache();
-      for (const [canonical, entry] of decodeAntigravityUsageCache(
-        JSON.parse(encodeAntigravityUsageCache(cache)),
-      )) {
+      for (const [canonical, entry] of decodeAntigravityUsageCache(legacy)) {
         reloaded.databases.set(canonical, entry);
       }
       assert.deepStrictEqual(
-        records(yield* readAntigravityUsageFromCache([dir], 0, reloaded)),
+        records(yield* readAntigravityUsageFromCache([dir], 101, reloaded)),
         before,
       );
+      assert.deepStrictEqual(records(yield* readAntigravityUsage(dir, 101, reloaded, 101)), before);
+      assert.notInclude([...encodeAntigravityUsageCache(reloaded)].join(""), "expired");
+      yield* readAntigravityUsage(dir, 0, reloaded, Number.MAX_SAFE_INTEGER);
+      assert.strictEqual(reloaded.databases.size, 0);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

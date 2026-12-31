@@ -44,6 +44,7 @@ interface BrowserSurfaceStoreState {
   ) => void;
   readonly presentContent: (tabId: string, content: BrowserSurfaceContentPresentation) => void;
   readonly release: (tabId: string, owner: symbol) => void;
+  readonly deleteTab: (tabId: string) => void;
 }
 
 export interface BrowserSurfaceLease {
@@ -205,6 +206,13 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
           },
         },
       };
+    }),
+  deleteTab: (tabId) =>
+    set((state) => {
+      if (!(tabId in state.byTabId)) return state;
+      const byTabId = { ...state.byTabId };
+      delete byTabId[tabId];
+      return { byTabId };
     }),
 }));
 

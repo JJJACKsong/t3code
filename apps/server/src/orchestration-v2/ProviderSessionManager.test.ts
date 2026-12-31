@@ -2247,10 +2247,26 @@ it.effect("ProviderSessionManagerV2 drains subscribers when the provider stops",
         modelSelection,
         runtimePolicy,
       });
+      const full = yield* Deferred.make<void>();
+      let received = 0;
+      const abandoned = yield* runtime.subscribeEvents!(() => {
+        if (++received === 4097) Deferred.doneUnsafe(full, Effect.void);
+        return true;
+      });
       const subscription = yield* runtime.subscribeEvents!();
+      const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
+      const update = {
+        type: "provider_session.updated" as const,
+        driver: CODEX_DRIVER,
+        providerSession: runtime.providerSession,
+      };
+      yield* Queue.offerAll(
+        adapterQueue,
+        Array.from({ length: 4098 }, () => update),
+      );
+      yield* Deferred.await(full);
+      yield* abandoned.close;
       const collected = yield* subscription.events.pipe(Stream.runCollect, Effect.forkScoped);
-      const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
-      assert.isDefined(adapterQueue);
       const providerThreadId = idAllocator.derive.providerThread({
         driver: CODEX_DRIVER,
         nativeThreadId: "provider-stop-thread",
@@ -2282,7 +2298,7 @@ it.effect("ProviderSessionManagerV2 drains subscribers when the provider stops",
 
       const events = Array.from(yield* Fiber.join(collected));
       assert.deepEqual(
-        events.map((event) => event.type),
+        events.slice(4098).map((event) => event.type),
         ["turn.terminal", "provider_session.updated"],
       );
       assert.equal(yield* Queue.take(unloads), "close");

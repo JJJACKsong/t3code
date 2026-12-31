@@ -487,6 +487,42 @@ it("prepends earlier room messages without moving the reader or acknowledging hi
   expect(screen.container.querySelector("[data-room-seq]")).toBeNull();
 });
 
+it("does not re-trigger the new-message dot after advancing the room window past seen entries", async () => {
+  const initialEntries = Array.from({ length: 10 }, (_, index) => member(index + 1));
+  const initial = makeSnapshot({
+    entries: initialEntries,
+    latestSeq: 10,
+    ownerLastReadSeq: 10,
+  });
+  await using screen = await render(conversation(initial));
+  const scroller = screen.getByTestId("room-chat-scroll-container").element();
+  await act(() => {
+    scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -100 }));
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+
+  // Slide window forward with no fresh seq past 10.
+  const slidEntries = Array.from({ length: 10 }, (_, index) => member(index + 2)).filter(
+    (item) => item.seq <= 10,
+  );
+  await screen.rerender(
+    conversation(makeSnapshot({ entries: slidEntries, latestSeq: 10, ownerLastReadSeq: 10 })),
+  );
+  const jumpButton = () =>
+    screen.container.querySelector('[data-testid="room-chat-scroll-bottom-button"]');
+  expect(jumpButton()?.querySelector("span.rounded-full") ?? null).toBeNull();
+
+  // New entry triggers the dot once; re-rendering the same entry does not re-trigger it.
+  const withNew = [...slidEntries, member(11)];
+  await screen.rerender(
+    conversation(makeSnapshot({ entries: withNew, latestSeq: 11, ownerLastReadSeq: 10 })),
+  );
+  await vi.waitFor(() =>
+    expect(jumpButton()?.querySelector("span.rounded-full") ?? null).not.toBeNull(),
+  );
+});
+
 const member = (seq: number): ProjectRoomEntry => ({
   ...entry(seq),
   kind: "agent_post",

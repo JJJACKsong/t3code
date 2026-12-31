@@ -5,7 +5,7 @@ import type { DesktopPreviewBridge, DesktopPreviewOpenLinkEvent } from "@t3tools
 import { FILL_PREVIEW_VIEWPORT } from "@t3tools/contracts/preview";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, useEffect, useState } from "react";
 
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
@@ -13,6 +13,7 @@ import { isElectron } from "~/env";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useDesktopHostedPreviewSessions } from "~/components/preview/usePreviewSession";
 import {
+  previewNavStatus,
   readActivePreviewSessions,
   type ThreadPreviewState,
   useActivePreviewSessions,
@@ -25,7 +26,13 @@ import { useEnvironmentScope } from "~/state/session";
 import { readPreviewAnnotationTheme } from "./annotationTheme";
 import { useBrowserDefaults } from "./browserDefaults";
 import { useBrowserPointerStore } from "./browserPointerStore";
+import { useActiveBrowserRecordingTabIds } from "./browserRecording";
+import { resolveBrowserSurfacePanelRect, useBrowserSurfaceStore } from "./browserSurfaceStore";
 import { HostedBrowserWebview } from "./HostedBrowserWebview";
+import {
+  INITIAL_WEBVIEW_EVICTION_STATE,
+  reconcileHostedBrowserWebviewEviction,
+} from "./hostedBrowserWebviewStyle";
 import { openUrlInPreview } from "./openFileInPreview";
 import { rendersServerTabNatively } from "./previewRuntime";
 import { previewRuntimeTabId } from "./previewRuntimeTabId";
@@ -44,14 +51,24 @@ function hostedBrowserSessions(
               snapshot.runtime !== "server" ||
               rendersServerTabNatively(threadRef.environmentId, primaryEnvironmentId, snapshot),
           )
-          .map((snapshot) => ({
-            threadRef,
-            snapshot,
-            runtimeTabId: previewRuntimeTabId(threadRef, previewState.serverEpoch, snapshot.tabId),
-            pictureInPicture:
-              previewState.desktopByTabId[snapshot.tabId]?.pictureInPicture ?? false,
-            zoomFactor: previewState.desktopByTabId[snapshot.tabId]?.zoomFactor ?? 1,
-          }))
+          .map((snapshot) => {
+            const desktop = previewState.desktopByTabId[snapshot.tabId] ?? null;
+            const navStatus = previewNavStatus(snapshot, desktop);
+            return {
+              threadRef,
+              snapshot,
+              runtimeTabId: previewRuntimeTabId(
+                threadRef,
+                previewState.serverEpoch,
+                snapshot.tabId,
+              ),
+              url: navStatus._tag === "Idle" ? null : navStatus.url,
+              pictureInPicture: desktop?.pictureInPicture ?? false,
+              audible: desktop?.audible ?? false,
+              controller: desktop?.controller ?? "none",
+              zoomFactor: desktop?.zoomFactor ?? 1,
+            };
+          })
       : [];
   });
   // Electron destroys a moved webview's guest, so the render order must not follow the server's
@@ -131,15 +148,70 @@ export function startElectronBrowserHost(): () => void {
 export function ElectronBrowserHost() {
   const previewByThreadKey = useActivePreviewSessions();
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const recordingTabIds = useActiveBrowserRecordingTabIds();
+  const activeSurfaceKey = useBrowserSurfaceStore((state) => {
+    const ids: string[] = [];
+    for (const [tabId, entry] of Object.entries(state.byTabId)) {
+      if (entry.visible && resolveBrowserSurfacePanelRect(state.byTabId, tabId) !== null) {
+        ids.push(tabId);
+      }
+    }
+    return ids.sort().join("\0");
+  });
+  const activitySurfaceKey = useBrowserSurfaceStore((state) => {
+    const ids: string[] = [];
+    for (const [tabId, count] of Object.entries(state.activityByTabId)) {
+      if (count > 0) ids.push(tabId);
+    }
+    return ids.sort().join("\0");
+  });
   useDesktopHostedPreviewSessions(primaryEnvironmentId);
   const sessions = hostedBrowserSessions(previewByThreadKey, primaryEnvironmentId);
+  const activeTabIds = new Set(activeSurfaceKey ? activeSurfaceKey.split("\0") : []);
+  const activityTabIds = new Set(activitySurfaceKey ? activitySurfaceKey.split("\0") : []);
+
+  const [evictionState, setEvictionState] = useState(INITIAL_WEBVIEW_EVICTION_STATE);
+  const [idleCheckTick, setIdleCheckTick] = useState(0);
+  const evictionInputKey = JSON.stringify(
+    sessions.map((session) => ({
+      runtimeTabId: session.runtimeTabId,
+      updatedAt: session.snapshot.updatedAt,
+      active: activeTabIds.has(session.runtimeTabId),
+      pictureInPicture: session.pictureInPicture,
+      recordingActive: recordingTabIds.has(session.runtimeTabId),
+      audible: session.audible,
+      backgroundActivity: activityTabIds.has(session.runtimeTabId),
+      controller: session.controller,
+    })),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles background preview webview eviction and schedules the next idle timeout
+  useEffect(() => {
+    if (!isElectron) return;
+    const candidates = JSON.parse(evictionInputKey) as Parameters<
+      typeof reconcileHostedBrowserWebviewEviction
+    >[1];
+    const result = reconcileHostedBrowserWebviewEviction(evictionState, candidates);
+    if (result.state !== evictionState) {
+      // oxlint-disable-next-line react/set-state-in-effect -- commits LRU/TTL eviction outside render to satisfy React Compiler purity rules
+      setEvictionState(result.state);
+      return;
+    }
+    if (result.nextIdleDelayMs === null) return;
+    const timer = window.setTimeout(() => {
+      setIdleCheckTick((tick) => tick + 1);
+    }, result.nextIdleDelayMs);
+    return () => window.clearTimeout(timer);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- idleCheckTick intentionally re-runs reconciliation when the idle timer fires
+  }, [evictionInputKey, evictionState, idleCheckTick]);
 
   if (!isElectron) return null;
+  const mountedSessions = sessions.filter(
+    (session) => !evictionState.evictedTabIds.has(session.runtimeTabId),
+  );
   return (
     <div className="contents" data-electron-browser-host>
-      {sessions.map(({ threadRef, snapshot, runtimeTabId, pictureInPicture, zoomFactor }) => {
-        const url = snapshot.navStatus._tag === "Idle" ? null : snapshot.navStatus.url;
-        return (
+      {mountedSessions.map(
+        ({ threadRef, snapshot, runtimeTabId, url, pictureInPicture, zoomFactor }) => (
           <AuthorizedBrowserWebview
             key={runtimeTabId}
             threadRef={threadRef}
@@ -160,8 +232,8 @@ export function ElectronBrowserHost() {
                 }
               : {})}
           />
-        );
-      })}
+        ),
+      )}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { makeWeightedCache } from "./weightedCache.ts";
 import * as NodeZlib from "node:zlib";
 
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
@@ -539,7 +540,8 @@ const withSyncCompression = (compression: HttpPlatform.Compression): HttpPlatfor
 });
 
 interface ImmutableAsset {
-  readonly encodings: Map<HttpPlatform.CompressionAlgorithm, Uint8Array>;
+  readonly encodings: ReturnType<typeof makeWeightedCache<Uint8Array>>;
+  readonly key: string;
   readonly size: number;
   readonly contentType: string;
   readonly read: Effect.Effect<Uint8Array, PlatformError.PlatformError>;
@@ -559,7 +561,8 @@ const withImmutableAssetCache = (
   compressResponse(response, algorithm, options) {
     const asset = immutableAssetBodies.get(response.body);
     if (asset === undefined) return compression.compressResponse(response, algorithm, options);
-    const cached = asset.encodings.get(algorithm);
+    const key = asset.key + algorithm;
+    const cached = asset.encodings.get(key);
     if (cached !== undefined) {
       return Effect.succeed(encodedResponse(response, algorithm, cached, asset.contentType));
     }
@@ -578,7 +581,7 @@ const withImmutableAssetCache = (
             Effect.map((encoded) => {
               // A file truncated while it was read must not become the cached copy.
               if (bytes.byteLength === asset.size && encoded.body._tag === "Uint8Array") {
-                asset.encodings.set(algorithm, encoded.body.body);
+                asset.encodings.set(key, encoded.body.body, encoded.body.body.byteLength);
               }
               return encoded;
             }),
@@ -1048,10 +1051,7 @@ const SPA_FRAME_HEADERS = {
 const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
   function* (
     immutableBuildAssets: ReadonlySet<string>,
-    encodedAssets: Map<
-      string,
-      { readonly etag: string; readonly encodings: ImmutableAsset["encodings"] }
-    >,
+    encodedAssets: ImmutableAsset["encodings"],
   ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = requestUrl(request);
@@ -1184,13 +1184,9 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       read: ImmutableAsset["read"],
     ) => {
       if (!immutable || version === undefined || request.method === "HEAD") return response;
-      let encoded = encodedAssets.get(relativePath);
-      if (encoded?.etag !== version) {
-        encoded = { etag: version, encodings: new Map() };
-        encodedAssets.set(relativePath, encoded);
-      }
       immutableAssetBodies.set(response.body, {
-        encodings: encoded.encodings,
+        encodings: encodedAssets,
+        key: `${relativePath}\0${version}\0`,
         size,
         contentType,
         read,
@@ -1241,7 +1237,11 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
 export const layerStaticAndDevRoute = Layer.unwrap(
   loadImmutableBuildAssets.pipe(
     Effect.map((assets) =>
-      HttpRouter.add("GET", "*", handleStaticAndDevRequest(assets, new Map())),
+      HttpRouter.add(
+        "GET",
+        "*",
+        handleStaticAndDevRequest(assets, makeWeightedCache<Uint8Array>(1024, 16 * 1024 * 1024)),
+      ),
     ),
   ),
 );

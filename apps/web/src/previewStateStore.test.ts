@@ -1,15 +1,19 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewEvent, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { acquireBrowserSurface, useBrowserSurfaceStore } from "./browser/browserSurfaceStore";
+import { previewRuntimeTabId } from "./browser/previewRuntimeTabId";
 import {
   __testing,
   applyPreviewDesktopState,
   applyPreviewServerEvent as applyPreviewServerEventImpl,
   applyPreviewServerSnapshot,
   beginPreviewSessionClose,
+  PREVIEW_THREAD_STATE_IDLE_TTL_MS,
   previewStateAtom,
+  previewThreadRefsAtom,
   readThreadPreviewState,
   reconcilePreviewServerSessions,
   resetPreviewStateForTests,
@@ -327,5 +331,42 @@ describe("previewStateStore (single-tab)", () => {
       url: "http://localhost:5173/new",
       title: "New",
     });
+  });
+
+  it("cleans browser surface entries on close and prunes idle thread refs after TTL", () => {
+    vi.useFakeTimers();
+    try {
+      const snapshot = makeSnapshot({ tabId: "tab_clean" });
+      applyPreviewServerEvent(ref, {
+        type: "opened",
+        threadId: "thread-1",
+        tabId: snapshot.tabId,
+        createdAt: snapshot.updatedAt,
+        snapshot,
+      });
+      const runtimeTabId = previewRuntimeTabId(ref, serverEpoch, snapshot.tabId);
+      acquireBrowserSurface(runtimeTabId).present({ x: 0, y: 0, width: 400, height: 300 }, true);
+      expect(useBrowserSurfaceStore.getState().byTabId[runtimeTabId]).toBeDefined();
+
+      beginPreviewSessionClose(ref, snapshot.tabId);
+      expect(useBrowserSurfaceStore.getState().byTabId[runtimeTabId]).toBeUndefined();
+
+      // Suppressed tab keeps the thread ref indexed until the server confirms close.
+      vi.advanceTimersByTime(PREVIEW_THREAD_STATE_IDLE_TTL_MS);
+      expect(appAtomRegistry.get(previewThreadRefsAtom).has(scopedThreadKey(ref))).toBe(true);
+
+      applyPreviewServerEvent(ref, {
+        type: "closed",
+        threadId: "thread-1",
+        tabId: snapshot.tabId,
+        createdAt: "2026-01-01T00:00:02.000Z",
+      });
+      vi.advanceTimersByTime(PREVIEW_THREAD_STATE_IDLE_TTL_MS - 1);
+      expect(appAtomRegistry.get(previewThreadRefsAtom).has(scopedThreadKey(ref))).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(appAtomRegistry.get(previewThreadRefsAtom).has(scopedThreadKey(ref))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
