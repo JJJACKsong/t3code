@@ -1,5 +1,6 @@
 import { roomAttachmentFailure } from "@t3tools/client-runtime/room-inbox";
-import { msg as roomMsg } from "gt-react-native";
+import { seatStatus, childTarget } from "./roomActivity";
+import { mSource, msg as roomMsg } from "gt-react-native";
 import {
   projectRoomTimeline,
   roomLinkCards,
@@ -345,4 +346,30 @@ it("routes remote member cards to the host board and the exact remote PR", () =>
       .get(2)
       ?.map((c) => c.status),
   ).toEqual(["Merged · Checks passing"]);
+});
+
+it("keeps approvals, queueing and delegated waits distinct even while the lead is cooking", () => {
+  const lead = seat({ state: "cooking" });
+  const waiting = { ...lead, waitingOnChildren: true, activeSubagentCount: 2 };
+  expect(mSource(seatStatus(lead))).toBe("Running");
+  expect(mSource(seatStatus(seat({})))).toBe("Idle");
+  expect(mSource(seatStatus({ ...lead, activeStepSummary: "排队中" }))).toBe("Queued");
+  expect(mSource(seatStatus(waiting))).toBe("Waiting for 2 subagents");
+  expect(mSource(seatStatus(waiting, false, "approval"))).toBe("Awaiting approval");
+  expect(mSource(seatStatus(waiting, false, "user_input"))).toBe("Waiting for you");
+  expect(
+    childTarget(waiting, {
+      id: "command",
+      title: "build",
+      role: "command",
+      status: "running",
+      startedAt: null,
+      parentId: null,
+      stepSummary: null,
+      threadId: null,
+      environmentId: ENV_REMOTE,
+      isRemote: true,
+      waitingForOwner: false,
+    }),
+  ).toBe(waiting);
 });

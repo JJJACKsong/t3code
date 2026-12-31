@@ -31,6 +31,7 @@ import { useMarkdownPreviewStyles } from "../../files/FileMarkdownPreview";
 import { formatEntryKindLabel, type HandoffDraft } from "../RoomInboxSheet";
 import { formatWatermarkBadge, sortSeatsForOwner } from "../roomInboxModel";
 import { useRoomTaskboards } from "../roomTaskboards";
+import { RoomChildren } from "../RoomLive";
 import { useAddSeat, useSeatWords } from "../RoomSeats";
 import { useRoomActions } from "../useRoomActions";
 
@@ -298,7 +299,7 @@ function More(props: Shared) {
   const colors = usePhoneColors();
   const { actions, detail } = props;
   const roomBoards = useRoomTaskboards(props.environmentId, detail?.seats ?? []);
-  const words = useSeatWords();
+  const words = useSeatWords(props.detail?.pendingRequests);
   const mayAdd = useAtomValue(roomsEnvironment.addSeat.permissionAtom(props.environmentId));
   const lead = detail?.seats.find(
     (seat) =>
@@ -483,22 +484,33 @@ function More(props: Shared) {
 
 function Members(props: InRoom) {
   const gt = useGT();
-  const words = useSeatWords();
+  const words = useSeatWords(props.detail?.pendingRequests);
   return (
     <>
       <SheetTitle>{gt`Members`}</SheetTitle>
       <SheetScroll>
-        <SheetList
-          rows={sortSeatsForOwner(props.detail.seats).map((seat) => ({
-            key: seat.seatId,
-            title: [seat.name || seat.handle, seat.role === "lead" ? gt`Group lead` : null]
-              .filter(Boolean)
-              .join(" · "),
-            detail: `${words.status(seat)} · ${words.place(seat)}`,
-            opens: true,
-            onPress: () => props.onPage({ kind: "member", seat }),
-          }))}
-        />
+        <View style={{ gap: 6 }}>
+          {sortSeatsForOwner(props.detail.seats).map((seat) => (
+            <View key={seat.seatId}>
+              <SheetList
+                rows={[
+                  {
+                    key: seat.seatId,
+                    title: [seat.name || seat.handle, seat.role === "lead" ? gt`Group lead` : null]
+                      .filter(Boolean)
+                      .join(" · "),
+                    detail: [words.status(seat), seat.activeStepSummary, words.place(seat)]
+                      .filter(Boolean)
+                      .join(" · "),
+                    opens: true,
+                    onPress: () => props.onPage({ kind: "member", seat }),
+                  },
+                ]}
+              />
+              <RoomChildren seat={seat} openThread={props.openThread} />
+            </View>
+          ))}
+        </View>
       </SheetScroll>
     </>
   );
@@ -507,12 +519,13 @@ function Members(props: InRoom) {
 function Member(props: InRoom & { readonly seat: ProjectRoomSeatView }) {
   const gt = useGT();
   const colors = usePhoneColors();
-  const words = useSeatWords();
+  const words = useSeatWords(props.detail?.pendingRequests);
   const { seat } = props;
   const watermark = formatWatermarkBadge(seat.contextWatermark);
   const level = seat.contextWatermark?.level ?? "ok";
   const facts = [
     words.status(seat),
+    seat.activeStepSummary,
     words.place(seat),
     seat.workspaceMode === "worktree"
       ? gt`Worktree`
@@ -528,7 +541,7 @@ function Member(props: InRoom & { readonly seat: ProjectRoomSeatView }) {
           {seat.responsibility || seat.threadTitle}
         </PhoneText>
         <PhoneText size={13} color={colors.textMuted}>
-          {facts.join(" · ")}
+          {facts.filter(Boolean).join(" · ")}
         </PhoneText>
         {watermark === null ? null : (
           <PhoneText
@@ -540,31 +553,34 @@ function Member(props: InRoom & { readonly seat: ProjectRoomSeatView }) {
           </PhoneText>
         )}
       </View>
-      <SheetList
-        rows={[
-          {
-            key: "open",
-            icon: "bubble.left",
-            title: gt`See what it is doing`,
-            onPress: () => props.openThread(seat),
-          },
-          {
-            key: "handoff",
-            icon: "arrow.triangle.2.circlepath",
-            title: gt`Hand off to a fresh context`,
-            detail: gt`Start a fresh context on the same seat thread while keeping role, branch, and permissions.`,
-            disabled:
-              props.actions.busy ||
-              props.actions.isArchived ||
-              seat.environmentStatus === "offline",
-            opens: true,
-            onPress: () => {
-              props.onHandoff({ seat, mode: "handoff", note: "" });
-              props.onPage({ kind: "handoff", seat });
+      <SheetScroll>
+        <SheetList
+          rows={[
+            {
+              key: "open",
+              icon: "bubble.left",
+              title: gt`See what it is doing`,
+              onPress: () => props.openThread(seat),
             },
-          },
-        ]}
-      />
+            {
+              key: "handoff",
+              icon: "arrow.triangle.2.circlepath",
+              title: gt`Hand off to a fresh context`,
+              detail: gt`Start a fresh context on the same seat thread while keeping role, branch, and permissions.`,
+              disabled:
+                props.actions.busy ||
+                props.actions.isArchived ||
+                seat.environmentStatus === "offline",
+              opens: true,
+              onPress: () => {
+                props.onHandoff({ seat, mode: "handoff", note: "" });
+                props.onPage({ kind: "handoff", seat });
+              },
+            },
+          ]}
+        />
+        <RoomChildren seat={seat} openThread={props.openThread} />
+      </SheetScroll>
     </>
   );
 }

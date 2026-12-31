@@ -39,6 +39,7 @@ import {
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import { type ThreadListRowItem } from "../threads/threadList";
 
+import { sameActivity } from "./homeRoomActivity";
 export type HomeView = "conversations" | "workspaces";
 export type HomeSection = "rooms" | "standalone" | "room-seats";
 
@@ -182,7 +183,9 @@ export function homeListRowsAreEqual(previous: HomeListRowItem, item: HomeListRo
       previous.offline === item.offline &&
       previous.timeLabel === item.timeLabel &&
       previous.cardGroupPosition === item.cardGroupPosition &&
-      roomCardsAreEqual(previous.card, item.card)
+      roomCardsAreEqual(previous.card, item.card) &&
+      sameActivity(previous.card.lead, item.card.lead) &&
+      previous.card.members.every((seat, i) => sameActivity(seat, item.card.members[i]!))
     );
   }
   if (previous.type === "home-room-seat" && item.type === "home-room-seat") {
@@ -192,6 +195,7 @@ export function homeListRowsAreEqual(previous: HomeListRowItem, item: HomeListRo
       previous.roomNeedsUser === item.roomNeedsUser &&
       previous.timeLabel === item.timeLabel &&
       previous.cardGroupPosition === item.cardGroupPosition &&
+      sameActivity(previous.seat, item.seat) &&
       previous.seat.name === item.seat.name &&
       previous.seat.tone === item.seat.tone &&
       previous.seat.thread === item.seat.thread &&

@@ -40,7 +40,10 @@ export function sortSeatsForOwner(
   const rank = (seat: ProjectRoomSeatView) =>
     seat.pendingRequestCount || seat.state === "waiting_owner"
       ? 0
-      : seat.state === "working" || seat.state === "cooking"
+      : seat.state === "working" ||
+          seat.state === "cooking" ||
+          seat.waitingOnChildren ||
+          seat.activeSubagentCount
         ? 1
         : 2;
   return sortRoomSeatsByPriority(seats).sort((a, b) => rank(a) - rank(b));

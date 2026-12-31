@@ -266,8 +266,10 @@ export function buildPhoneChatItems(
         ]
       : [];
   });
+  const breaks = new Set<string>();
   /** A room waits through its members, who can be on other machines than the room. */
   const roomRows = ({ key, card, standing, workspaceKey }: (typeof rooms)[number]) => {
+    breaks.add(key);
     const { environmentId } = card;
     const seats = roomCardSeats(card);
     const asking = seats.filter((seat) => seatNeedsUser(seat, input.now));
@@ -436,14 +438,11 @@ export function buildPhoneChatItems(
   if (searching) {
     const inPlace = (conversation: Conversation) =>
       placedIn(conversation, { waits: conversation.standing.waits });
-    const found = [
-      ...unsent.flatMap(inPlace),
-      ...rooms.flatMap(roomRows),
-      ...hits,
-      ...threads.flatMap(inPlace),
-    ];
+    const afterRooms = [...hits, ...threads.flatMap(inPlace), ...shelves];
+    if (rooms.length && afterRooms[0]) breaks.add(afterRooms[0].key);
+    const found = [...unsent.flatMap(inPlace), ...rooms.flatMap(roomRows), ...afterRooms];
     return {
-      items: withFrames([...found, ...shelves].map(movable(new Map())), new Set()),
+      items: withFrames(found.map(movable(new Map())), breaks),
       order: null,
       pinnedAmong: [],
     };
@@ -467,8 +466,6 @@ export function buildPhoneChatItems(
     nowMs: Date.parse(input.now),
   });
 
-  // A row right below a group would otherwise read as one more of its threads.
-  const breaks = new Set<string>();
   const items: HomeListRowItem[] = [];
   /** The row that shows the rest of a section, or hides it again. */
   const moreRow = (
@@ -488,6 +485,8 @@ export function buildPhoneChatItems(
       : [];
   if (rooms.length > 0) {
     const { expanded, running, total, unseen, waiting } = roomsSection;
+    const more = moreRow(ROOMS_KEY, roomsSection);
+    if (more[0]) breaks.add(more[0].key);
     items.push(
       {
         type: "home-rooms",
@@ -499,7 +498,7 @@ export function buildPhoneChatItems(
         unseen,
       },
       ...roomsSection.shown.flatMap(roomRows),
-      ...moreRow(ROOMS_KEY, roomsSection),
+      ...more,
     );
   }
   if (waiting.length > 0) {

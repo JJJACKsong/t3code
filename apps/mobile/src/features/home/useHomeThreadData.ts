@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { archivedRoomThreadKeys, projectRoomCards } from "@t3tools/client-runtime/room-inbox";
+import { projectHomeRoomCards } from "./homeRoomActivity";
+import { archivedRoomThreadKeys } from "@t3tools/client-runtime/room-inbox";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
@@ -136,7 +137,7 @@ export function useHomeThreadData(
   );
   const roomCards = useMemo(
     () =>
-      projectRoomCards({
+      projectHomeRoomCards({
         roomsByEnvironment: roomSummaries,
         threads: isGroupFirst ? allThreads : [],
         projectTitleByKey: searchProjectTitleByKey,

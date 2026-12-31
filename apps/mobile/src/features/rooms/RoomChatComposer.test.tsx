@@ -1,10 +1,17 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- Node cannot load the native editor; drafts, attachments and the send lock run for real.
 import { RegistryContext } from "@effect/atom-react";
-import { roomChatKey } from "@t3tools/client-runtime/room-inbox";
-import { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { projectRoomTimeline, roomChatKey } from "@t3tools/client-runtime/room-inbox";
+import {
+  EnvironmentId,
+  IsoDateTime,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { emptyTaskboardLinkSummary } from "@t3tools/contracts/taskboard";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
+  RoomEntryId,
   RoomHandle,
   RoomId,
   RoomSeatId,
@@ -46,7 +53,11 @@ const slot = vi.hoisted(
 );
 vi.mock("react-native", () => ({
   Keyboard: { dismiss: () => {} },
-  Pressable: slot,
+  Pressable: ({ onPress, children }: { onPress?: () => void; children?: ReactNode }) => (
+    <button data-pressable onClick={onPress}>
+      {children}
+    </button>
+  ),
   ScrollView: slot,
   View: slot,
   Platform: { OS: "ios" },
@@ -75,6 +86,31 @@ vi.mock("expo-file-system", () => ({
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
 const confirm = vi.hoisted(() => vi.fn());
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn(), confirm }));
+vi.mock("../../components/phone/PhoneRow", () => ({ ProgressWave: () => null }));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../threads/use-visible-second-clock", () => ({ useVisibleSecondClock: () => 0 }));
+vi.mock("../../state/threads", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  const thread = Atom.make((get) => {
+    stream.mounted++;
+    get.addFinalizer(() => stream.mounted--);
+    return {
+      projection: {
+        messages: [
+          {
+            threadId: "lead",
+            runId: "run",
+            role: "assistant",
+            streaming: true,
+            text: "In progress",
+          },
+        ],
+      },
+    };
+  }).pipe(Atom.setIdleTTL(0));
+  return { environmentThreadDetails: { threadAtom: () => thread } };
+});
+const stream = vi.hoisted(() => ({ mounted: 0 }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: slot }));
 vi.mock("../../components/ui/Sheet", () => ({ Sheet: slot }));
 vi.mock("../../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
@@ -276,6 +312,8 @@ import {
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
 import { RoomMoreSheet } from "./phone/RoomMoreSheet";
+import { RoomLiveBar, RoomLiveFooter, RoomTimelineNode } from "./RoomLive";
+import { roomActivity } from "./roomActivity";
 import { RoomChatComposer } from "./RoomChatComposer";
 
 const host = EnvironmentId.make("env");
@@ -334,7 +372,7 @@ const detail: ProjectRoomSnapshot = {
 };
 const key = roomChatKey(host, roomId);
 
-async function renderComposer(room = detail, status?: ReactNode) {
+async function renderComposer(room = detail) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   await waitForComposerDraftsLoaded();
   native.flush = async () => true;
@@ -349,7 +387,6 @@ async function renderComposer(room = detail, status?: ReactNode) {
             preview={() => {}}
             host={host}
             detail={room}
-            status={status}
             enabled
             picker={false}
             setPicker={() => {}}
@@ -364,7 +401,7 @@ async function renderComposer(room = detail, status?: ReactNode) {
   await draw();
   return {
     draw,
-    sendButton: () => container.querySelector("button")!,
+    sendButton: () => container.querySelector<HTMLButtonElement>("button:not([data-pressable])")!,
     button: (label: string) =>
       [...container.querySelectorAll("button")].find((item) => item.textContent === label),
     recipient: () => container.querySelector("output")!.textContent,
@@ -560,7 +597,10 @@ const beta: ProjectRoomSeatView = {
 
 it("says who gets the message whatever happens, and lets a picked name change that", async () => {
   fold.phone = true;
-  await using screen = await renderComposer({ ...detail, seats: [lead, beta] }, "Beta is working");
+  await using screen = await renderComposer({
+    ...detail,
+    seats: [lead, { ...beta, state: "working" }],
+  });
   const type = (text: string) =>
     act(async () => {
       native.props!.onChangeText(text);
@@ -932,4 +972,144 @@ it("shows in-flight tasks and degrades gracefully when a board RPC is unsupporte
   await act(async () => root.unmount());
   container.remove();
   taskboardSnapshots.clear();
+});
+
+it("releases the lead reader on blur and replaces a stream with its posted reply", async () => {
+  const run = RunId.make("run");
+  const seat = {
+    ...lead,
+    state: "cooking" as const,
+    activeRunId: run,
+    activeStepSummary: "Compiling",
+  };
+  const posted = {
+    id: RoomEntryId.make("done"),
+    roomId,
+    seq: 1,
+    kind: "agent_post" as const,
+    fromSeatId: lead.seatId,
+    fromHandle: lead.handle,
+    toHandles: [],
+    wokenHandles: [],
+    proposedWakeHandles: [],
+    proposalApprovedAt: null,
+    visibility: "room" as const,
+    sourceThreadId: lead.threadId,
+    sourceRunId: run,
+    runStatus: null,
+    text: "Ready",
+    createdAt: now,
+  };
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const draw = (
+    foreground: boolean,
+    entries: ProjectRoomSnapshot["entries"],
+    seats: ProjectRoomSnapshot["seats"] = [seat],
+  ) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          {projectRoomTimeline(entries).map((item) => (
+            <RoomTimelineNode key={item.id} item={item} time="12:00">
+              {item.text}
+            </RoomTimelineNode>
+          ))}
+          <RoomLiveFooter
+            activity={roomActivity({ seats, pendingRequests: [] })}
+            host={host}
+            leadThreadId={lead.threadId}
+            openThread={vi.fn()}
+            foreground={foreground}
+            entries={entries}
+          />
+        </RegistryContext.Provider>,
+      ),
+    );
+  await draw(true, []);
+  expect(container.textContent).toContain("Compiling");
+  expect(container.textContent).toContain("In progress");
+  expect(stream.mounted).toBe(1);
+  await draw(false, []);
+  expect(stream.mounted).toBe(0);
+  await draw(true, [{ ...posted, sourceEnvironmentId: EnvironmentId.make("remote") }]);
+  expect(container.textContent).toContain("In progress");
+  const summary = {
+    ...posted,
+    kind: "turn_summary" as const,
+    seq: 2,
+    id: RoomEntryId.make("summary"),
+    text: "Summary",
+  };
+  await draw(true, [summary]);
+  expect(container.textContent).toBe("Summary");
+  await draw(true, [posted, summary]);
+  expect(container.textContent).toBe("Ready");
+  await draw(true, [{ ...posted, kind: "lead_feed" }, summary]);
+  expect(container.textContent).toBe("Ready");
+  expect(stream.mounted).toBe(0);
+  await draw(true, [], [lead]);
+  expect(container.textContent).toBe("");
+  await act(async () => root.unmount());
+});
+
+it("expands delegated work, opens its own machine and keeps milestones free of message actions", async () => {
+  const child = {
+    id: "peer",
+    parentId: null,
+    title: "Review",
+    role: "app_owned" as const,
+    status: "running",
+    stepSummary: "Checking",
+    startedAt: null,
+    environmentId: EnvironmentId.make("remote"),
+    threadId: ThreadId.make("child"),
+    isRemote: true,
+    waitingForOwner: true,
+    requestKind: "approval" as const,
+  };
+  const activity = roomActivity({
+    seats: [{ ...lead, waitingOnChildren: true, activeSubagentCount: 1, activeSubagents: [child] }],
+    pendingRequests: [],
+  });
+  const open = vi.fn();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <>
+        <RoomLiveBar activity={activity} openThread={open} />
+        <RoomTimelineNode
+          time="12:00"
+          item={{
+            type: "system_line",
+            seq: 1,
+            kind: "system",
+            fromHandle: "system",
+            sourceThreadId: null,
+            id: RoomEntryId.make("room-milestone:1"),
+            text: "Delegated",
+            createdAt: now,
+          }}
+        >
+          <button>Reply</button>
+        </RoomTimelineNode>
+      </>,
+    ),
+  );
+  expect(container.textContent).toContain("Awaiting approval");
+  expect(container.textContent).toContain("Delegated");
+  expect(container.textContent).not.toContain("Reply");
+  expect(container.textContent).not.toContain("Review");
+  await act(async () => container.querySelector("button")!.click());
+  await act(async () =>
+    [...container.querySelectorAll("button")]
+      .find((b) => b.textContent?.includes("Review"))!
+      .click(),
+  );
+  expect(open).toHaveBeenCalledWith({
+    environmentId: child.environmentId,
+    threadId: child.threadId,
+  });
+  await act(async () => root.unmount());
 });

@@ -50,6 +50,7 @@ import type {
   HomeWorkspaceHeadingItem,
   HomeWorkspaceMoreItem,
 } from "../homeGroupFirstList";
+import { RoomMemberRow } from "../RoomMemberRow";
 import { ROOMS_KEY } from "./phoneChatItems";
 
 const HEADING_GAP = 8;
@@ -687,9 +688,6 @@ export function ChatUnreadRoomsRow(props: { readonly machine: string }) {
   );
 }
 
-/** Past the mark of the room above, so its members never read as chats of their own. */
-const SEAT_INDENT = 48;
-
 const activityOf = (seat: RoomCardSeat) =>
   (seat.thread && resolveThreadActivityTimestamp(seat.thread)) ?? "";
 
@@ -703,7 +701,7 @@ function speakingSeat(card: RoomCard, now: string): RoomCardSeat {
 }
 
 const seatRuns = (seat: RoomCardSeat) =>
-  seat.thread ? homeThreadRuns(seat.thread) : seat.tone === "working";
+  seat.hasActiveChildren || (seat.thread ? homeThreadRuns(seat.thread) : seat.tone === "working");
 
 /** A room: a tap opens it, the button after it lists its members below. */
 export const ChatRoomRow = memo(function ChatRoomRow(props: {
@@ -711,6 +709,7 @@ export const ChatRoomRow = memo(function ChatRoomRow(props: {
   readonly now: string;
   readonly timeLabel: string;
   readonly expanded: boolean;
+  readonly overview: string | null;
   readonly cardGroupPosition: ThreadListCardGroupPosition;
   readonly place: ThreadRowPlace | undefined;
   readonly offline: boolean;
@@ -735,6 +734,7 @@ export const ChatRoomRow = memo(function ChatRoomRow(props: {
     : said
       ? gt`${{ name }}: ${{ text: said }}`
       : card.members.flatMap((member) => member.name || []).join(" · ");
+  const summary = props.overview ?? [peopleLabel(seats.length), line].filter(Boolean).join(" · ");
   const time =
     card.status === "paused"
       ? gt({ context: "room status" })`Paused`
@@ -747,7 +747,9 @@ export const ChatRoomRow = memo(function ChatRoomRow(props: {
       testID={`home-room-card-${card.key}`}
       style={[
         FRAMES[props.cardGroupPosition],
+        props.expanded && { borderBottomLeftRadius: 0, borderBottomRightRadius: 0 },
         {
+          marginTop: 12,
           flexDirection: "row",
           alignItems: "center",
           backgroundColor: standsOut(place) ? colors.accent : colors.card,
@@ -759,7 +761,7 @@ export const ChatRoomRow = memo(function ChatRoomRow(props: {
         accessibilityLabel={[
           roomLabel(seats.length),
           card.title,
-          line,
+          summary,
           away,
           time,
           threadRowOverline(place),
@@ -774,7 +776,7 @@ export const ChatRoomRow = memo(function ChatRoomRow(props: {
           leading={<RoomMark color={standsOut(place) ? colors.onAccent : undefined} />}
           place={place}
           title={card.title}
-          detail={[peopleLabel(seats.length), line, away].filter(Boolean).join(" · ")}
+          detail={[summary, away].filter(Boolean).join(" · ")}
           progressKey={!offline && seats.some(seatRuns) ? String(card.latestActivityMs) : null}
           unread={card.unread}
           dimmed={offline}
@@ -822,19 +824,22 @@ export const ChatSeatRow = memo(function ChatSeatRow(props: {
   const gt = useGT();
   const colors = usePhoneColors();
   const { offline, place, roomTitle, seat } = props;
-  const { thread } = seat;
-  const running = !offline && seatRuns(seat);
-  const said = thread?.source.replySummary ?? "";
-  const state =
-    seat.tone === "failed"
-      ? gt({ context: "thread status" })`Failed`
-      : said
-        ? running
-          ? gt`Last time: ${{ answer: said }}`
-          : said
-        : running
-          ? gt({ context: "thread status" })`Working`
-          : "";
+  if (roomTitle === null) {
+    return (
+      <View
+        style={[
+          FRAMES[props.cardGroupPosition],
+          { marginTop: 0, borderTopLeftRadius: 0, borderTopRightRadius: 0 },
+          props.cardGroupPosition === "middle" && {
+            borderBottomLeftRadius: 0,
+            borderBottomRightRadius: 0,
+          },
+        ]}
+      >
+        <RoomMemberRow seat={seat} offline={offline} onOpenSeat={props.onOpenSeat} />
+      </View>
+    );
+  }
   return (
     <View
       style={[
@@ -847,23 +852,15 @@ export const ChatSeatRow = memo(function ChatSeatRow(props: {
         accessibilityHint={offline || place?.away ? gt`Not connected` : undefined}
         android_ripple={{ color: `${colors.text}22` }}
         onPress={() => props.onOpenSeat(seat)}
-        style={roomTitle === null ? { paddingLeft: SEAT_INDENT } : undefined}
       >
         <ChatLine
-          leading={
-            roomTitle === null ? null : (
-              <RoomMark color={standsOut(place) ? colors.onAccent : undefined} />
-            )
-          }
+          leading={<RoomMark color={standsOut(place) ? colors.onAccent : undefined} />}
           place={place}
           title={seat.name || gt`Room member`}
-          detail={
-            roomTitle ??
-            [seat.isLead ? gt({ context: "who runs a group chat" })`Lead` : null, state]
-              .filter(Boolean)
-              .join(" · ")
+          detail={roomTitle}
+          progressKey={
+            !offline && seatRuns(seat) ? String(seat.thread?.source.itemCount ?? 0) : null
           }
-          progressKey={running ? String(thread?.source.itemCount ?? 0) : null}
           dimmed={offline}
           time=""
         />

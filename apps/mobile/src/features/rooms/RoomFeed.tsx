@@ -32,6 +32,8 @@ import {
   type useRoomApprovals,
   mountedApprovalDetail,
 } from "./PendingRoomRequestItem";
+import { RoomLiveFooter, RoomTimelineNode } from "./RoomLive";
+import type { roomActivity } from "./roomActivity";
 import { RoomMessage } from "./RoomMessage";
 import { OwnerBubble, PhoneRoomMessage } from "./phone/PhoneRoomMessage";
 import { RoomAsk } from "./phone/RoomAsk";
@@ -85,6 +87,7 @@ export type RoomBox = {
   readonly bottomInset: number;
 };
 type FeedProps = {
+  activity: ReturnType<typeof roomActivity> | null;
   approvals: ReturnType<typeof useRoomApprovals>;
   actions: (item: RoomTimelineItem) => void;
   sent: RoomOutgoing | null;
@@ -192,6 +195,7 @@ export function RoomFeed(props: FeedProps) {
     <Timeline
       key={generation}
       {...props}
+      entries={history.entries}
       view={view}
       earlier={button}
       load={() => {
@@ -227,6 +231,7 @@ function RequestRow(props: { foreground: boolean; children: ReactNode }) {
 
 function Timeline(
   props: FeedProps & {
+    entries: ProjectRoomSnapshot["entries"];
     view: ReturnType<typeof roomHistoryView>;
     earlier: React.ReactElement | null;
     load: () => void;
@@ -428,7 +433,9 @@ function Timeline(
         onStartReachedThreshold={0.25}
         ListHeaderComponent={props.earlier}
         ListEmptyComponent={
-          <AppText className="py-6 text-center text-foreground-muted">{gt`No messages yet.`}</AppText>
+          props.activity?.active.length ? null : (
+            <AppText className="py-6 text-center text-foreground-muted">{gt`No messages yet.`}</AppText>
+          )
         }
         extraData={{
           linkCards,
@@ -469,6 +476,7 @@ function Timeline(
               </RequestRow>
             );
           const day = dates.get(item.seq);
+          const stamp = time(item.createdAt);
           const Message = phone ? PhoneRoomMessage : RoomMessage;
           return (
             <View>
@@ -488,15 +496,17 @@ function Timeline(
                   <View className="h-px flex-1 bg-primary" />
                 </View>
               ) : null}
-              <Message
-                cards={linkCards.get(item.seq)}
-                host={host}
-                item={item}
-                actions={() => props.actions(item)}
-                time={time(item.createdAt)}
-                seats={detail.seats}
-                preview={props.preview}
-              />
+              <RoomTimelineNode item={item} time={stamp}>
+                <Message
+                  cards={linkCards.get(item.seq)}
+                  host={host}
+                  item={item}
+                  actions={() => props.actions(item)}
+                  time={stamp}
+                  seats={detail.seats}
+                  preview={props.preview}
+                />
+              </RoomTimelineNode>
             </View>
           );
         }}
@@ -524,6 +534,16 @@ function Timeline(
                   {props.sent.entryId ? gt`Sent` : gt`Sending…`}
                 </AppText>
               </View>
+            ) : null}
+            {props.activity ? (
+              <RoomLiveFooter
+                activity={props.activity}
+                foreground={foreground && online}
+                host={host}
+                leadThreadId={detail.room.leadThreadId}
+                entries={props.entries}
+                openThread={props.openThread}
+              />
             ) : null}
             {handled ? (
               <Pressable

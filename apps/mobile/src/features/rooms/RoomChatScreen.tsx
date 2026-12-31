@@ -12,7 +12,6 @@ import {
   roomRequestKey,
   roomWaitingHint,
   roomEchoed,
-  selectRunningSeats,
   type RoomOutgoing,
   type RoomTimelineItem,
 } from "@t3tools/client-runtime/room-inbox";
@@ -27,18 +26,12 @@ import {
   useNavigation,
   type StaticScreenProps,
 } from "@react-navigation/native";
-import { toServerClock } from "@t3tools/client-runtime/clock";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
+import { RoomLiveBar } from "./RoomLive";
+import { roomActivity } from "./roomActivity";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  RoomId,
-  type ProjectRoomSeatView,
-  type ProjectRoomSnapshot,
-} from "@t3tools/contracts/room";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { part, plural, useGT, useMessages } from "gt-react-native";
+import { RoomId, type ProjectRoomSnapshot } from "@t3tools/contracts/room";
+import { part, plural, useGT } from "gt-react-native";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -53,13 +46,10 @@ import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { roomsEnvironment } from "../../state/rooms";
 import { useEnvironmentScope } from "../../state/session";
-import { environmentThreadShells, unconfirmedEnvironmentAtom } from "../../state/threads";
-import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
+import { unconfirmedEnvironmentAtom } from "../../state/threads";
 import { BoxFooting } from "../../components/phone/BoxFooting";
 import { OfflineBar, OfflinePage } from "../../components/phone/OfflineBar";
 import { PhoneBarTitle } from "../../components/phone/PhoneBar";
-import { ProgressWave } from "../../components/phone/PhoneRow";
-import { PhoneText } from "../../components/phone/PhoneText";
 import { usePhoneColors } from "../../components/phone/phoneTheme";
 import { RoomMark } from "../../components/phone/RoomMark";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -76,44 +66,6 @@ type Target = { environmentId: EnvironmentId; threadId: ThreadId };
 export function RoomChatScreen({ route }: StaticScreenProps<Params>) {
   const { params } = route;
   return <RoomChat key={JSON.stringify([params.environmentId, params.roomId])} {...params} />;
-}
-
-function Working({ seat, count }: { seat: ProjectRoomSeatView; count: number }) {
-  const gt = useGT();
-  const m = useMessages();
-  const phone = useAndroidPhone();
-  const colors = usePhoneColors();
-  const thread = useAtomValue(
-    environmentThreadShells.threadShellAtom(scopeThreadRef(seat.environmentId, seat.threadId)),
-  );
-  const start = thread && resolveThreadWorkingStartedAt(thread);
-  const now = toServerClock(seat.environmentId, useVisibleSecondClock(Boolean(start)));
-  const name = seat.name || seat.handle;
-  const label =
-    count === 1
-      ? gt`${{ name }} is working`
-      : gt`${{ name }} and others are working (${{ count }} total)`;
-  const words = start ? `${label} · ${formatDuration(now - Date.parse(start), m)}` : label;
-  return phone ? (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
-      <ProgressWave progressKey={String(thread?.source.itemCount ?? 0)} />
-      <PhoneText
-        size={13}
-        numberOfLines={1}
-        color={colors.textMuted}
-        style={{ flex: 1, fontVariant: ["tabular-nums"] }}
-      >
-        {words}
-      </PhoneText>
-    </View>
-  ) : (
-    <AppText
-      numberOfLines={1}
-      className="text-center text-sm tabular-nums text-foreground-secondary"
-    >
-      {words}
-    </AppText>
-  );
 }
 
 /** An answer to a member's request, typed over the room. Its text outlives the page. */
@@ -268,7 +220,8 @@ function RoomChat(params: Params) {
   } | null>(null);
   const canSend = useAtomValue(roomsEnvironment.sendSeat.permissionAtom(host));
   const canManage = useEnvironmentScope(host, AuthOrchestrationOperateScope);
-  const running = detail ? selectRunningSeats(detail.seats) : [];
+  const activity = roomActivity(detail ?? { seats: [], pendingRequests: [] });
+  const running = activity.active;
   const lead = detail?.seats.find(
     (s) => s.role === "lead" && s.environmentId === host && s.threadId === detail.room.leadThreadId,
   );
@@ -283,10 +236,6 @@ function RoomChat(params: Params) {
     setInfo(false);
     navigation.navigate("Taskboard", target);
   };
-  const working =
-    running[0] && online && !detail?.room.pausedAt ? (
-      <Working seat={running[0]} count={running.length} />
-    ) : null;
   const unavailable = Boolean(query.error || (query.data && !detail && !archived));
   const notice = !online
     ? gt`Disconnected. Waiting to reconnect…`
@@ -317,10 +266,19 @@ function RoomChat(params: Params) {
     online && unavailable ? (
       <Button label={gt`Retry`} tone="secondary" onPress={query.refresh} />
     ) : null;
+  const live =
+    online &&
+    !unavailable &&
+    query.isSuccess &&
+    !archived &&
+    (!detail?.room.pausedAt || activity.attention.length > 0) &&
+    activity.seats.length > 0;
+  const bar = live ? <RoomLiveBar activity={activity} openThread={openThread} /> : null;
   const feed = detail ? (
     <RoomFeed
       host={host}
       detail={detail}
+      activity={live && !detail.room.pausedAt ? activity : null}
       box={{ height: boxHeight, bottomInset }}
       openThread={openThread}
       preview={setPreview}
@@ -341,15 +299,6 @@ function RoomChat(params: Params) {
   const composer =
     detail && !archived ? (
       <RoomChatComposer
-        status={
-          detail.room.pausedAt ? (
-            <PhoneText size={13} accessibilityLiveRegion="polite" color={colors.textMuted}>
-              {gt`Everyone is taking a break. Let them go on to write.`}
-            </PhoneText>
-          ) : (
-            working
-          )
-        }
         preview={setPreview}
         host={host}
         detail={detail}
@@ -454,6 +403,7 @@ function RoomChat(params: Params) {
             </View>
           )}
           {detail && retry}
+          {bar}
           {detail ? (
             <UnderBarHost>
               {feed}
@@ -498,12 +448,10 @@ function RoomChat(params: Params) {
               </AppText>
             ) : null}
             {retry}
+            {bar}
             {feed}
             {composer ? (
-              <View className="gap-2 border-t border-border-subtle px-4 pt-2">
-                {working}
-                {composer}
-              </View>
+              <View className="gap-2 border-t border-border-subtle px-4 pt-2">{composer}</View>
             ) : null}
           </View>
         </KeyboardAvoidingView>

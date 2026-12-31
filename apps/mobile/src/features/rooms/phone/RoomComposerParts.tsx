@@ -1,8 +1,8 @@
-import type { ProjectRoomSeatView } from "@t3tools/contracts/room";
+import type { ProjectRoomSeatView, ProjectRoomSnapshot } from "@t3tools/contracts/room";
 import { canReplyToRoomSeat } from "@t3tools/client-runtime/room-inbox";
 import { markdownPreview } from "@t3tools/shared/messageSummary";
 import { useGT } from "gt-react-native";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { ScrollView, View } from "react-native";
 
 import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
@@ -19,13 +19,13 @@ export function RoomComposerLine(props: {
   /** Who gets the message, whatever else the line says. */
   readonly recipient: string;
   readonly problem: string | null;
-  /** Said when nothing is wrong. */
-  readonly children: ReactNode;
+  readonly notice: string | null;
   readonly disabled: boolean;
   readonly onPickRecipient: () => void;
 }) {
   const gt = useGT();
   const colors = usePhoneColors();
+  const message = props.problem ?? props.notice;
   return (
     <View
       style={{
@@ -36,7 +36,7 @@ export function RoomComposerLine(props: {
         paddingHorizontal: 6,
       }}
     >
-      <View style={{ flexShrink: 0, maxWidth: "55%" }}>
+      <View style={{ flexShrink: 0, maxWidth: message ? "55%" : "100%" }}>
         <ComposerChip
           label={gt`Goes to ${{ name: props.recipient }}`}
           accessibilityHint={gt({
@@ -47,19 +47,17 @@ export function RoomComposerLine(props: {
           onPress={props.onPickRecipient}
         />
       </View>
-      <View style={{ flex: 1, minWidth: 0, paddingRight: 6 }}>
-        {props.problem !== null || typeof props.children === "string" ? (
+      {message ? (
+        <View style={{ flex: 1, minWidth: 0, paddingRight: 6 }}>
           <PhoneText
             size={13}
             accessibilityLiveRegion="polite"
             color={props.problem === null ? colors.textMuted : colors.danger}
           >
-            {props.problem ?? props.children}
+            {message}
           </PhoneText>
-        ) : (
-          props.children
-        )}
-      </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -121,6 +119,7 @@ export function RoomReplyLine(props: {
 }
 
 export function RecipientSheet(props: {
+  readonly requests: ProjectRoomSnapshot["pendingRequests"];
   readonly open: boolean;
   readonly seats: ReadonlyArray<ProjectRoomSeatView>;
   readonly chosen: ProjectRoomSeatView | undefined;
@@ -129,7 +128,7 @@ export function RecipientSheet(props: {
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const words = useSeatWords();
+  const words = useSeatWords(props.requests);
   return (
     <PhoneSheetWindow open={props.open} label={gt`Send to`} onClose={props.onClose}>
       <SheetTitle>{gt`Send to`}</SheetTitle>

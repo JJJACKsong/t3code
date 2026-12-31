@@ -1,3 +1,4 @@
+import { RoomChildren } from "./RoomLive";
 import { AddRoomSeat, SeatIdentity } from "./RoomSeats";
 import { roomEntryTarget, roomRequestKey } from "@t3tools/client-runtime/room-inbox";
 import { PendingRoomRequestItem, type useRoomApprovals } from "./PendingRoomRequestItem";
@@ -49,6 +50,7 @@ export function formatEntryKindLabel(
 }
 
 function SeatRow(props: {
+  readonly requests: ProjectRoomSnapshot["pendingRequests"];
   readonly seat: ProjectRoomSeatView;
   readonly isBusy: boolean;
   readonly onOpenThread: (target: {
@@ -75,7 +77,7 @@ function SeatRow(props: {
           }
           className="flex-1 gap-1 active:opacity-75"
         >
-          <SeatIdentity seat={props.seat} />
+          <SeatIdentity seat={props.seat} requests={props.requests} />
           <View className="flex-row flex-wrap items-center gap-1.5">
             <View className="rounded-full border border-border-subtle bg-grouped-card px-1.5 py-0.5">
               <AppText className="text-3xs text-foreground-muted">
@@ -135,6 +137,7 @@ function SeatRow(props: {
           <AppText className="text-3xs font-t3-medium text-foreground">{gt`Hand off`}</AppText>
         </Pressable>
       </View>
+      <RoomChildren seat={props.seat} openThread={props.onOpenThread} />
     </View>
   );
 }
@@ -404,6 +407,7 @@ export function RoomInboxSheet(props: {
                     </View>
                     {sortedSeats.map((seat) => (
                       <SeatRow
+                        requests={detail.pendingRequests}
                         key={seat.seatId}
                         seat={seat}
                         isBusy={busy}
