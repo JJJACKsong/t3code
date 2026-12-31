@@ -785,3 +785,183 @@ it("uses a running step only for its reporting turn outside a room", async () =>
   await screen.rerender(view());
   await expect.element(screen.getByText(/Inspect frames/)).not.toBeInTheDocument();
 });
+
+it("surfaces waitingOnChildren and activeSubagents in header and collapsible live workspace", async () => {
+  const leadWaiting = seat("lead", {
+    state: "idle",
+    waitingOnChildren: true,
+    activeSubagentCount: 2,
+    activeStepSummary: "Synthesizing results",
+    activeStartedAt: "2026-12-23T06:00:00.000Z" as never,
+    activeSubagents: [
+      {
+        id: "sub:1",
+        parentId: null,
+        title: "API Auditor",
+        role: "app_owned",
+        status: "running",
+        stepSummary: "Reading routes",
+        startedAt: "2026-12-23T06:00:05.000Z" as never,
+        threadId: ThreadId.make("thread:sub-1"),
+        environmentId,
+        waitingForOwner: false,
+        isRemote: true,
+      },
+      {
+        id: "sub:2",
+        parentId: "sub:1",
+        title: "Schema Checker",
+        role: "provider_native",
+        status: "waiting",
+        stepSummary: "Approval needed",
+        startedAt: "2026-12-23T06:00:10.000Z" as never,
+        threadId: null,
+        environmentId,
+        waitingForOwner: true,
+        requestKind: "approval",
+        isRemote: false,
+      },
+    ],
+  });
+  const detail = snapshot("room:tree", {
+    seats: [leadWaiting, seat("api")],
+  });
+  using _room = subscribeTo(detail);
+  const openThread = vi.fn();
+
+  await using screen = await render(
+    <>
+      <RoomHeaderButton threadRef={threadRef} threadTitle="Launch plan" />
+      <RoomGroupChatView
+        environmentId={environmentId}
+        detail={detail}
+        canOperate
+        onOpenThread={openThread}
+      />
+    </>,
+  );
+
+  // Header shows stop button and subagent count even when lead state is idle.
+  await expect.element(screen.getByTestId("room-stop-all-button")).toBeVisible();
+  await expect.element(screen.getByTestId("room-header-subagent-count")).toHaveTextContent("2");
+
+  // Collapsible live workspace displays seat step, nested subagents, remote badge, and waiting state.
+  const live = screen.getByTestId("room-live-status");
+  await expect.element(live).toBeVisible();
+  await expect.element(screen.getByText(/Synthesizing results/)).toBeVisible();
+  await expect.element(screen.getByText("API Auditor")).toBeVisible();
+  await expect.element(screen.getByText("Schema Checker")).toBeVisible();
+  await expect.element(screen.getByText("Remote")).toBeVisible();
+  await expect.element(screen.getByText("Needs approval")).toBeVisible();
+
+  await userEvent.click(screen.getByText("API Auditor"));
+  expect(openThread).toHaveBeenCalledWith({
+    environmentId,
+    threadId: ThreadId.make("thread:sub-1"),
+  });
+
+  await userEvent.click(screen.getByText("Schema Checker"));
+  expect(openThread).toHaveBeenCalledWith({ environmentId, threadId: leadThreadId });
+
+  // Collapses and expands cleanly.
+  await userEvent.click(screen.getByTestId("room-live-status-toggle"));
+  await expect.element(screen.getByText("API Auditor")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByTestId("room-live-status-toggle"));
+  await expect.element(screen.getByText("API Auditor")).toBeVisible();
+
+  // Auto-hides once all work finishes.
+  await screen.rerender(
+    <>
+      <RoomHeaderButton threadRef={threadRef} threadTitle="Launch plan" />
+      <RoomGroupChatView
+        environmentId={environmentId}
+        detail={snapshot("room:tree")}
+        canOperate
+        onOpenThread={openThread}
+      />
+    </>,
+  );
+  await expect.element(screen.getByTestId("room-live-status")).not.toBeInTheDocument();
+});
+
+it("streams lead reply live without duplication when finalized and renders milestones lightly", async () => {
+  const lead = seat("lead", {
+    state: "working",
+    activeRunId: "run:live" as never,
+    activeMessageId: "msg:live" as never,
+  });
+  const milestone = {
+    seq: 1,
+    id: "room-milestone:dispatch-1",
+    roomId: RoomId.make("room:stream"),
+    kind: "system",
+    fromSeatId: lead.seatId,
+    fromHandle: "lead",
+    toHandles: [],
+    wokenHandles: [],
+    proposedWakeHandles: [],
+    proposalApprovedAt: null,
+    visibility: "room",
+    sourceThreadId: leadThreadId,
+    sourceRunId: "run:live",
+    runStatus: null,
+    text: "Dispatched @api to verify endpoints",
+    createdAt: "2026-12-23T06:00:00.000Z",
+  };
+  const streamingMessage = {
+    id: "msg:live" as never,
+    threadId: leadThreadId,
+    runId: "run:live" as never,
+    role: "assistant" as const,
+    streaming: true,
+    text: "Drafting **progress update**",
+  };
+  const chat = (detail: ProjectRoomSnapshot, messages: ReadonlyArray<typeof streamingMessage>) => (
+    <RoomGroupChatView
+      environmentId={environmentId}
+      detail={detail}
+      messages={messages}
+      canOperate
+      onOpenThread={() => {}}
+    />
+  );
+
+  await using screen = await render(
+    chat(snapshot("room:stream", { seats: [lead], entries: [milestone] as never, latestSeq: 1 }), [
+      streamingMessage,
+    ]),
+  );
+
+  // Milestone renders as a compact capsule without reply button.
+  const milestoneEl = screen.getByTestId("room-chat-milestone");
+  await expect.element(milestoneEl).toBeVisible();
+  expect(milestoneEl.element().textContent).toContain("Dispatched @api to verify endpoints");
+  expect(milestoneEl.element().querySelector('button[aria-label="Reply"]')).toBeNull();
+
+  // Streaming bubble shows live markdown while in flight.
+  const streamEl = screen.getByTestId("room-chat-streaming-reply");
+  await expect.element(streamEl).toBeVisible();
+  expect(streamEl.element().textContent).toContain("progress update");
+
+  // Once the formal turn_summary lands, the streaming bubble disappears with zero duplicate.
+  const summaryEntry = {
+    ...milestone,
+    seq: 2,
+    id: "entry:final-1",
+    kind: "turn_summary",
+    runStatus: "completed",
+    text: "Progress update complete.",
+  };
+  await screen.rerender(
+    chat(
+      snapshot("room:stream", {
+        seats: [seat("lead", { state: "idle" })],
+        entries: [milestone, summaryEntry] as never,
+        latestSeq: 2,
+      }),
+      [{ ...streamingMessage, streaming: false }],
+    ),
+  );
+  await expect.element(screen.getByTestId("room-chat-streaming-reply")).not.toBeInTheDocument();
+  expect(screen.getByTestId("room-chat-member-bubble").elements()).toHaveLength(1);
+});

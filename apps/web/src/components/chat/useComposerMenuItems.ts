@@ -247,7 +247,12 @@ export function useComposerMenuItems({
                   statusBits.push(gt({ context: "room seat status offline" })`offline`);
                 } else if (roomPaused) {
                   statusBits.push(gt({ context: "room status paused" })`paused`);
-                } else if (seat.state === "working" || seat.state === "cooking") {
+                } else if (
+                  seat.state === "working" ||
+                  seat.state === "cooking" ||
+                  seat.waitingOnChildren ||
+                  (seat.activeSubagentCount ?? 0) > 0
+                ) {
                   statusBits.push(
                     seat.letCook
                       ? gt({ context: "room seat busy will queue" })`working · will queue`

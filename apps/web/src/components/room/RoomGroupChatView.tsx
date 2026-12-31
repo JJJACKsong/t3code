@@ -26,6 +26,7 @@ import {
   ArrowDownIcon,
   CopyIcon,
   CheckIcon,
+  FlagIcon,
   ReplyIcon,
   EllipsisIcon,
   ExternalLinkIcon,
@@ -74,8 +75,11 @@ import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import {
+  dedupeRoomEntriesBySourceRunId,
   isImageArtifactRef,
-  selectRunningSeats,
+  isRoomMilestone,
+  selectRoomLiveActivity,
+  selectRoomStreamingReply,
   type RoomTimelineBubbleItem,
 } from "./roomInbox.logic";
 import { RoomLiveStatus } from "./RoomLiveStatus";
@@ -454,7 +458,8 @@ type RoomGroupChatProps = {
         Pick<
           OrchestrationV2ConversationMessage,
           "threadId" | "runId" | "role" | "streaming" | "text"
-        >
+        > &
+          Partial<Pick<OrchestrationV2ConversationMessage, "id">>
       >
     | undefined;
   readonly environmentId: EnvironmentId;
@@ -576,8 +581,21 @@ function RoomConversation(props: RoomGroupChatProps) {
     onClose: props.onFindClose,
   });
   const seatById = new Map(detail.seats.map((seat) => [seat.seatId, seat]));
+  const leadSeat =
+    seatById.get(detail.room.leadSeatId) ?? detail.seats.find((seat) => seat.role === "lead");
   const isPaused = detail.room.pausedAt != null;
-  const runningSeats = selectRunningSeats(detail.seats);
+  const dedupedEntries = dedupeRoomEntriesBySourceRunId(detail.entries);
+  const streamingReply = selectRoomStreamingReply(
+    leadSeat,
+    environmentId,
+    props.messages ?? [],
+    dedupedEntries,
+  );
+  const liveActivity = selectRoomLiveActivity(detail.seats);
+  const hasLiveStatus =
+    liveActivity.active.length > 0 ||
+    liveActivity.waitingForOwner.length > 0 ||
+    liveActivity.activeSubagentCount > 0;
   // The composer below already asks for the lead's own approvals.
   const pendingRequests = detail.pendingRequests.filter(
     (request) => request.threadId !== detail.room.leadThreadId,
@@ -809,7 +827,7 @@ function RoomConversation(props: RoomGroupChatProps) {
       >
         <div ref={contentRef} className="flex flex-auto shrink-0 flex-col gap-5">
           {!find.open ? history.loadButton : null}
-          {items.length === 0 ? (
+          {items.length === 0 && !streamingReply ? (
             <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
               <T>No room messages yet. Send a message below to @lead or any seat.</T>
             </div>
@@ -837,6 +855,36 @@ function RoomConversation(props: RoomGroupChatProps) {
                 </Fragment>
               );
               if (item.type === "system_line") {
+                if (isRoomMilestone(item)) {
+                  return [
+                    before,
+                    <div
+                      key={item.id}
+                      data-testid="room-chat-milestone"
+                      data-room-seq={item.seq}
+                      className={cn(
+                        "flex items-center justify-center gap-2 py-0.5 text-3xs text-muted-foreground before:h-px before:flex-1 before:bg-border/60 after:h-px after:flex-1 after:bg-border/60",
+                        find.selected === item.seq &&
+                          "rounded-md bg-primary/10 ring-2 ring-primary/60",
+                      )}
+                    >
+                      <span className="inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-border/60 bg-muted/35 px-2.5 py-0.5">
+                        <FlagIcon aria-hidden className="size-2.5 shrink-0 text-muted-foreground" />
+                        <span
+                          className={cn(
+                            "min-w-0",
+                            find.selected === item.seq ? "break-words" : "truncate",
+                          )}
+                        >
+                          {item.text}
+                        </span>
+                        <span className="shrink-0 text-muted-foreground/70 tabular-nums">
+                          {formatShortTimestamp(item.createdAt, "locale")}
+                        </span>
+                      </span>
+                    </div>,
+                  ];
+                }
                 return [
                   before,
                   <div
@@ -886,6 +934,44 @@ function RoomConversation(props: RoomGroupChatProps) {
               ];
             })
           )}
+          {streamingReply ? (
+            <div
+              data-testid="room-chat-streaming-reply"
+              className="flex w-full justify-start gap-2.5"
+            >
+              <span
+                aria-hidden
+                className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border border-primary/30 bg-primary/10 text-2xs font-semibold text-primary"
+              >
+                {(leadSeat?.name || leadSeat?.handle || "L").slice(0, 1).toUpperCase()}
+              </span>
+              <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+                <div className="flex max-w-full flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
+                  <span className="font-medium text-foreground/80">
+                    {leadSeat?.name || leadSeat?.handle || gt`Lead`}
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-px text-3xs text-primary">
+                    <span aria-hidden className="size-1 rounded-full bg-primary" />
+                    <T context="lead assistant reply currently streaming">Generating…</T>
+                  </span>
+                </div>
+                <ChatMarkdown
+                  text={streamingReply.text}
+                  cwd={leadSeat?.worktreePath ?? undefined}
+                  environmentId={environmentId}
+                  threadRef={
+                    leadSeat
+                      ? { environmentId: leadSeat.environmentId, threadId: leadSeat.threadId }
+                      : undefined
+                  }
+                  lineBreaks={shouldPreserveAssistantLineBreaks(streamingReply.text)}
+                  headingLevelOffset={MESSAGE_HEADING_LEVEL}
+                  parseRawHtml={false}
+                  className="text-foreground"
+                />
+              </div>
+            </div>
+          ) : null}
           <div className="flex flex-col gap-3 empty:hidden">
             {pendingRequests.length > 0 ? (
               <div
@@ -904,8 +990,8 @@ function RoomConversation(props: RoomGroupChatProps) {
                 ))}
               </div>
             ) : null}
-            {runningSeats.length > 0 ? (
-              <RoomLiveStatus seats={runningSeats} onOpenThread={onOpenThread} />
+            {hasLiveStatus ? (
+              <RoomLiveStatus seats={detail.seats} onOpenThread={onOpenThread} />
             ) : null}
           </div>
         </div>

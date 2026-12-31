@@ -24,15 +24,18 @@ import { remoteWorkLabel, taskCompositeKey } from "@t3tools/client-runtime/taskb
 import { T, useGT, Var, useMessages } from "gt-react";
 import {
   AlertTriangleIcon,
+  BotIcon,
   CheckCheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ClipboardListIcon,
   GitBranchIcon,
+  GlobeIcon,
   MoreHorizontalIcon,
   PencilIcon,
   RefreshCwIcon,
   RotateCcwIcon,
+  TerminalIcon,
   UsersIcon,
   WorkflowIcon,
   XIcon,
@@ -42,6 +45,7 @@ import { useState } from "react";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { openSideThread } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useEnvironmentQuery } from "../../state/query";
 import { roomsEnvironment } from "../../state/rooms";
@@ -70,7 +74,9 @@ import { RoomWhiteboard } from "./RoomWhiteboard";
 import {
   countOwnerUnreadSummaries,
   extractUnconfirmedHandles,
+  orderSubagentsTree,
   selectFailedSeats,
+  selectRoomLiveActivity,
   selectRoomWork,
   selectTurnSummaryCards,
   selectStoppedSeats,
@@ -91,8 +97,12 @@ function contextUsageLabel(
   return gt`Context ${{ percent: Math.max(0, Math.round(usage.ratio * 100)) }}% full`;
 }
 
-function stateBadgeText(state: ProjectRoomSeatView["state"], gt: ReturnType<typeof useGT>): string {
-  switch (state) {
+function stateBadgeText(
+  seat: Pick<ProjectRoomSeatView, "state" | "waitingOnChildren" | "activeSubagentCount">,
+  gt: ReturnType<typeof useGT>,
+): string {
+  const subCount = seat.activeSubagentCount ?? 0;
+  switch (seat.state) {
     case "waiting_owner":
       return gt({ context: "room seat state: awaiting owner decision" })`Waiting`;
     case "error":
@@ -100,16 +110,32 @@ function stateBadgeText(state: ProjectRoomSeatView["state"], gt: ReturnType<type
     case "paused":
       return gt({ context: "room seat state: interrupted" })`Stopped`;
     case "cooking":
-      return gt({ context: "room lead active state" })`Cooking`;
+      return seat.waitingOnChildren && subCount > 0
+        ? gt`Waiting · ${{ count: subCount }} subagents`
+        : seat.waitingOnChildren
+          ? gt`Waiting for subagents`
+          : gt({ context: "room lead active state" })`Cooking`;
     case "working":
-      return gt({ context: "room seat active state" })`Working`;
+      return seat.waitingOnChildren && subCount > 0
+        ? gt`Waiting · ${{ count: subCount }} subagents`
+        : seat.waitingOnChildren
+          ? gt`Waiting for subagents`
+          : gt({ context: "room seat active state" })`Working`;
     case "idle":
-      return gt({ context: "room seat idle state" })`Idle`;
+      return seat.waitingOnChildren && subCount > 0
+        ? gt`Waiting · ${{ count: subCount }} subagents`
+        : seat.waitingOnChildren
+          ? gt`Waiting for subagents`
+          : subCount > 0
+            ? gt({ context: "room seat active state" })`Working`
+            : gt({ context: "room seat idle state" })`Idle`;
   }
 }
 
-function stateDotClass(state: ProjectRoomSeatView["state"]): string {
-  switch (state) {
+function stateDotClass(
+  seat: Pick<ProjectRoomSeatView, "state" | "waitingOnChildren" | "activeSubagentCount">,
+): string {
+  switch (seat.state) {
     case "waiting_owner":
       return "bg-warning";
     case "error":
@@ -120,7 +146,9 @@ function stateDotClass(state: ProjectRoomSeatView["state"]): string {
     case "paused":
       return "bg-muted-foreground/70";
     default:
-      return "bg-muted-foreground/40";
+      return seat.waitingOnChildren || (seat.activeSubagentCount ?? 0) > 0
+        ? "bg-primary"
+        : "bg-muted-foreground/40";
   }
 }
 
@@ -729,7 +757,7 @@ function SeatNotice(props: {
       <span
         className={cn("shrink-0 text-2xs", failed ? "text-destructive" : "text-muted-foreground")}
       >
-        {stateBadgeText(seat.state, gt)}
+        {stateBadgeText(seat, gt)}
       </span>
     </button>
   );
@@ -905,6 +933,25 @@ function useSeatTrigger(panelRef: PanelRef) {
     );
 }
 
+function useOpenRoomTarget(panelRef: PanelRef) {
+  const navigate = useNavigate();
+  return (targetRef: PanelRef, openSubagentsPanel = false) => {
+    openSideThread({
+      threadRef: targetRef,
+      panelRef,
+      intent: "panel",
+      navigate: (ref) =>
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(ref),
+        }),
+    });
+    if (openSubagentsPanel) {
+      useRightPanelStore.getState().open(targetRef, "subagents");
+    }
+  };
+}
+
 function RoomWork({
   seats,
   panelRef,
@@ -955,7 +1002,7 @@ function RoomWork({
                   ? gt`Offline`
                   : seat.environmentStatus === "connecting"
                     ? gt`Connecting`
-                    : stateBadgeText(seat.state, gt)}
+                    : stateBadgeText(seat, gt)}
               </span>
             </button>
             <WorkDetails
@@ -965,7 +1012,9 @@ function RoomWork({
               step={live && current ? step : null}
             />
             {!tasks.length && !(current && step) ? (
-              <div className="truncate text-xs">{seat.threadTitle || seat.activeRunSummary}</div>
+              <div className="truncate text-xs">
+                {seat.activeStepSummary || seat.threadTitle || seat.activeRunSummary}
+              </div>
             ) : null}
           </div>
         );
@@ -983,6 +1032,10 @@ export function RoomInboxCard(props: {
 }) {
   const gt = useGT();
   const seatTrigger = useSeatTrigger({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+  });
+  const openRoomTarget = useOpenRoomTarget({
     environmentId: props.environmentId,
     threadId: props.threadId,
   });
@@ -1020,11 +1073,12 @@ export function RoomInboxCard(props: {
 
   const panelRef = { environmentId: props.environmentId, threadId: props.threadId };
   const sortedSeats = sortRoomSeatsByPriority(detail.seats);
+  const liveActivity = selectRoomLiveActivity(sortedSeats);
   const showHistory = historyRoom === detail.room.id;
   const showSeats =
     seatList?.roomId === detail.room.id
       ? seatList.open
-      : !sortedSeats.some((s) => s.state === "working" || s.state === "cooking") ||
+      : liveActivity.active.length === 0 ||
         sortedSeats.some(
           (s) => s.contextWatermark?.level === "warn" || s.contextWatermark?.level === "urgent",
         );
@@ -1180,166 +1234,223 @@ export function RoomInboxCard(props: {
                 const watermarkLevel = seat.contextWatermark?.level ?? "ok";
                 const isOffline = seat.environmentStatus === "offline";
                 const isConnecting = seat.environmentStatus === "connecting";
+                const subCount = seat.activeSubagentCount ?? 0;
+                const subagentTree = orderSubagentsTree(seat.activeSubagents);
                 return (
-                  <div
-                    key={seat.seatId}
-                    className="group/seat flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-black/[0.045] dark:hover:bg-white/[0.06]"
-                  >
-                    <ThreadDetailsControl
-                      size="sm"
-                      variant="ghost"
-                      part="row"
-                      multiline
-                      {...openSeat}
-                    >
+                  <div key={seat.seatId} className="flex flex-col">
+                    <div className="group/seat flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-black/[0.045] dark:hover:bg-white/[0.06]">
+                      <ThreadDetailsControl
+                        size="sm"
+                        variant="ghost"
+                        part="row"
+                        multiline
+                        {...openSeat}
+                      >
+                        <span
+                          aria-hidden
+                          className={cn("size-1.5 shrink-0 rounded-full", stateDotClass(seat))}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center gap-1 truncate text-xs font-medium text-foreground/90">
+                            <span className="truncate">@{seat.name || seat.handle}</span>
+                            {seat.role === "lead" ? (
+                              <span className="shrink-0 rounded bg-primary/10 px-1 py-px text-3xs text-primary">
+                                <T>lead</T>
+                              </span>
+                            ) : null}
+                            {subCount > 0 ? (
+                              <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1 py-px text-3xs text-muted-foreground tabular-nums">
+                                <BotIcon aria-hidden className="size-2.5" />
+                                {subCount}
+                              </span>
+                            ) : null}
+                            {seat.isRemote && seat.environmentLabel ? (
+                              <span className="shrink-0 rounded bg-muted px-1 py-px text-3xs text-muted-foreground">
+                                {seat.environmentLabel}
+                              </span>
+                            ) : null}
+                            {isOffline ? (
+                              <span className="shrink-0 rounded bg-destructive/15 px-1 py-px text-3xs text-destructive">
+                                <T>offline</T>
+                              </span>
+                            ) : isConnecting ? (
+                              <span className="shrink-0 rounded bg-warning/15 px-1 py-px text-3xs text-warning-foreground">
+                                <T>connecting</T>
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="flex min-w-0 flex-wrap items-center gap-1 text-3xs text-muted-foreground">
+                            <span className="truncate">{seat.projectTitle}</span>
+                            {seat.workspaceMode === "worktree" ? (
+                              <span className="inline-flex items-center gap-0.5 font-mono">
+                                <GitBranchIcon aria-hidden className="size-2.5" />
+                                <span>{seat.branch ?? gt`worktree`}</span>
+                              </span>
+                            ) : seat.workspaceMode === "local" ? (
+                              <span>
+                                {gt({
+                                  context: "room seat that edits the project folder",
+                                })`project folder`}
+                              </span>
+                            ) : (
+                              <span>{gt`read-only`}</span>
+                            )}
+                            {watermarkLabel ? (
+                              <span
+                                className={cn(
+                                  "rounded px-1 py-px tabular-nums",
+                                  seat.contextWatermark?.usageUnknown
+                                    ? "bg-muted/70 text-muted-foreground"
+                                    : watermarkLevel === "urgent"
+                                      ? "bg-destructive/15 text-destructive"
+                                      : watermarkLevel === "warn"
+                                        ? "bg-warning/20 text-warning-foreground"
+                                        : "bg-muted/70 text-muted-foreground",
+                                )}
+                              >
+                                {watermarkLabel}
+                              </span>
+                            ) : null}
+                          </span>
+                          {seat.activeStepSummary ? (
+                            <span className="block truncate text-3xs text-muted-foreground">
+                              {seat.activeStepSummary}
+                            </span>
+                          ) : null}
+                        </span>
+                        {!isOffline && !isConnecting ? (
+                          <span className="shrink-0 text-2xs text-muted-foreground">
+                            {stateBadgeText(seat, gt)}
+                          </span>
+                        ) : null}
+                      </ThreadDetailsControl>
                       <span
-                        aria-hidden
-                        className={cn("size-1.5 shrink-0 rounded-full", stateDotClass(seat.state))}
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1 truncate text-xs font-medium text-foreground/90">
-                          <span className="truncate">@{seat.name || seat.handle}</span>
-                          {seat.role === "lead" ? (
-                            <span className="shrink-0 rounded bg-primary/10 px-1 py-px text-3xs text-primary">
-                              <T>lead</T>
-                            </span>
-                          ) : null}
-                          {seat.isRemote && seat.environmentLabel ? (
-                            <span className="shrink-0 rounded bg-muted px-1 py-px text-3xs text-muted-foreground">
-                              {seat.environmentLabel}
-                            </span>
-                          ) : null}
-                          {isOffline ? (
-                            <span className="shrink-0 rounded bg-destructive/15 px-1 py-px text-3xs text-destructive">
-                              <T>offline</T>
-                            </span>
-                          ) : isConnecting ? (
-                            <span className="shrink-0 rounded bg-warning/15 px-1 py-px text-3xs text-warning-foreground">
-                              <T>connecting</T>
-                            </span>
-                          ) : null}
-                        </span>
-                        <span className="flex min-w-0 flex-wrap items-center gap-1 text-3xs text-muted-foreground">
-                          <span className="truncate">{seat.projectTitle}</span>
-                          {seat.workspaceMode === "worktree" ? (
-                            <span className="inline-flex items-center gap-0.5 font-mono">
-                              <GitBranchIcon aria-hidden className="size-2.5" />
-                              <span>{seat.branch ?? gt`worktree`}</span>
-                            </span>
-                          ) : seat.workspaceMode === "local" ? (
-                            <span>
-                              {gt({
-                                context: "room seat that edits the project folder",
-                              })`project folder`}
-                            </span>
-                          ) : (
-                            <span>{gt`read-only`}</span>
-                          )}
-                          {watermarkLabel ? (
-                            <span
-                              className={cn(
-                                "rounded px-1 py-px tabular-nums",
-                                seat.contextWatermark?.usageUnknown
-                                  ? "bg-muted/70 text-muted-foreground"
-                                  : watermarkLevel === "urgent"
-                                    ? "bg-destructive/15 text-destructive"
+                        className={cn(
+                          "flex shrink-0 items-center gap-0.5 transition-opacity",
+                          watermarkLevel === "warn" || watermarkLevel === "urgent"
+                            ? "opacity-100"
+                            : "opacity-0 group-hover/seat:opacity-100 focus-within:opacity-100",
+                        )}
+                      >
+                        <Menu>
+                          <MenuTrigger
+                            render={
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant={
+                                  watermarkLevel === "urgent"
+                                    ? "destructive"
                                     : watermarkLevel === "warn"
-                                      ? "bg-warning/20 text-warning-foreground"
-                                      : "bg-muted/70 text-muted-foreground",
-                              )}
-                            >
-                              {watermarkLabel}
-                            </span>
-                          ) : null}
-                        </span>
+                                      ? "secondary"
+                                      : "ghost"
+                                }
+                                aria-label={gt`Seat actions for ${{ name: seat.name || seat.handle }}`}
+                              />
+                            }
+                          >
+                            <MoreHorizontalIcon aria-hidden className="size-3" />
+                          </MenuTrigger>
+                          <MenuPopup align="end">
+                            <MenuItem onClick={() => setHandoffCardSeatId(seat.seatId)}>
+                              <ClipboardListIcon aria-hidden className="size-3.5" />
+                              <span>
+                                <T>Edit handoff card</T>
+                              </span>
+                            </MenuItem>
+                            {!operateDenied ? (
+                              <>
+                                <MenuItem onClick={() => setEditingSeatId(seat.seatId)}>
+                                  <PencilIcon aria-hidden className="size-3.5" />
+                                  <span>
+                                    <T>Edit seat</T>
+                                  </span>
+                                </MenuItem>
+                                <MenuSeparator />
+                                <MenuItem
+                                  disabled={seatActions.busySeatId !== null || isOffline}
+                                  onClick={() => void seatActions.handoff(seat, "handoff")}
+                                >
+                                  <RefreshCwIcon aria-hidden className="size-3.5" />
+                                  <span>
+                                    <T>Handoff with card…</T>
+                                  </span>
+                                </MenuItem>
+                                <MenuItem
+                                  disabled={seatActions.busySeatId !== null || isOffline}
+                                  onClick={() => void seatActions.handoff(seat, "clean")}
+                                >
+                                  <RotateCcwIcon aria-hidden className="size-3.5" />
+                                  <span>
+                                    <T>Clean start…</T>
+                                  </span>
+                                </MenuItem>
+                                {seat.role !== "lead" ? (
+                                  <>
+                                    <MenuSeparator />
+                                    <MenuItem
+                                      variant="destructive"
+                                      disabled={seatActions.busySeatId !== null}
+                                      onClick={() => void seatActions.remove(seat)}
+                                    >
+                                      <XIcon aria-hidden className="size-3.5" />
+                                      <span>
+                                        <T>Remove seat…</T>
+                                      </span>
+                                    </MenuItem>
+                                  </>
+                                ) : null}
+                              </>
+                            ) : null}
+                          </MenuPopup>
+                        </Menu>
                       </span>
-                      {!isOffline && !isConnecting ? (
-                        <span className="shrink-0 text-2xs text-muted-foreground">
-                          {stateBadgeText(seat.state, gt)}
-                        </span>
-                      ) : null}
-                    </ThreadDetailsControl>
-                    <span
-                      className={cn(
-                        "flex shrink-0 items-center gap-0.5 transition-opacity",
-                        watermarkLevel === "warn" || watermarkLevel === "urgent"
-                          ? "opacity-100"
-                          : "opacity-0 group-hover/seat:opacity-100 focus-within:opacity-100",
-                      )}
-                    >
-                      <Menu>
-                        <MenuTrigger
-                          render={
-                            <Button
+                    </div>
+                    {subagentTree.length > 0 ? (
+                      <div className="ml-4 flex flex-col gap-0.5 border-l border-border/70 pl-2 pb-1">
+                        {subagentTree.map(({ subagent, depth }) => {
+                          const targetRef = subagent.threadId
+                            ? scopeThreadRef(subagent.environmentId, subagent.threadId)
+                            : scopeThreadRef(seat.environmentId, seat.threadId);
+                          return (
+                            <button
+                              key={subagent.id}
                               type="button"
-                              size="icon-xs"
-                              variant={
-                                watermarkLevel === "urgent"
-                                  ? "destructive"
-                                  : watermarkLevel === "warn"
-                                    ? "secondary"
-                                    : "ghost"
-                              }
-                              aria-label={gt`Seat actions for ${{ name: seat.name || seat.handle }}`}
-                            />
-                          }
-                        >
-                          <MoreHorizontalIcon aria-hidden className="size-3" />
-                        </MenuTrigger>
-                        <MenuPopup align="end">
-                          <MenuItem onClick={() => setHandoffCardSeatId(seat.seatId)}>
-                            <ClipboardListIcon aria-hidden className="size-3.5" />
-                            <span>
-                              <T>Edit handoff card</T>
-                            </span>
-                          </MenuItem>
-                          {!operateDenied ? (
-                            <>
-                              <MenuItem onClick={() => setEditingSeatId(seat.seatId)}>
-                                <PencilIcon aria-hidden className="size-3.5" />
-                                <span>
-                                  <T>Edit seat</T>
-                                </span>
-                              </MenuItem>
-                              <MenuSeparator />
-                              <MenuItem
-                                disabled={seatActions.busySeatId !== null || isOffline}
-                                onClick={() => void seatActions.handoff(seat, "handoff")}
+                              onClick={() => openRoomTarget(targetRef, !subagent.threadId)}
+                              style={{ paddingInlineStart: `${depth * 0.5}rem` }}
+                              className="flex min-w-0 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-left text-3xs text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+                            >
+                              {subagent.role === "command" ? (
+                                <TerminalIcon aria-hidden className="size-2.5 shrink-0" />
+                              ) : subagent.isRemote ? (
+                                <GlobeIcon aria-hidden className="size-2.5 shrink-0" />
+                              ) : (
+                                <BotIcon aria-hidden className="size-2.5 shrink-0" />
+                              )}
+                              <span
+                                className={cn(
+                                  "min-w-0 flex-1 truncate",
+                                  subagent.waitingForOwner && "font-medium text-warning-foreground",
+                                )}
                               >
-                                <RefreshCwIcon aria-hidden className="size-3.5" />
-                                <span>
-                                  <T>Handoff with card…</T>
+                                {subagent.title || subagent.role}
+                              </span>
+                              {subagent.waitingForOwner ? (
+                                <span className="shrink-0 text-warning-foreground">
+                                  {subagent.requestKind === "user_input"
+                                    ? gt`Needs answer`
+                                    : gt`Needs approval`}
                                 </span>
-                              </MenuItem>
-                              <MenuItem
-                                disabled={seatActions.busySeatId !== null || isOffline}
-                                onClick={() => void seatActions.handoff(seat, "clean")}
-                              >
-                                <RotateCcwIcon aria-hidden className="size-3.5" />
-                                <span>
-                                  <T>Clean start…</T>
+                              ) : subagent.stepSummary ? (
+                                <span className="max-w-24 shrink-0 truncate">
+                                  {subagent.stepSummary}
                                 </span>
-                              </MenuItem>
-                              {seat.role !== "lead" ? (
-                                <>
-                                  <MenuSeparator />
-                                  <MenuItem
-                                    variant="destructive"
-                                    disabled={seatActions.busySeatId !== null}
-                                    onClick={() => void seatActions.remove(seat)}
-                                  >
-                                    <XIcon aria-hidden className="size-3.5" />
-                                    <span>
-                                      <T>Remove seat…</T>
-                                    </span>
-                                  </MenuItem>
-                                </>
                               ) : null}
-                            </>
-                          ) : null}
-                        </MenuPopup>
-                      </Menu>
-                    </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
                   </div>
                 );
               })}

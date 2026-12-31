@@ -1,11 +1,17 @@
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectRoomSeatSubagentView } from "@t3tools/contracts/room";
 import { graphemeBounds } from "@t3tools/shared/graphemes";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { part, plural, useGT, useLocale, useMessages } from "gt-react";
-import { ChevronRightIcon, PauseIcon } from "lucide-react";
+import { BotIcon, ChevronRightIcon, GlobeIcon, PauseIcon, TerminalIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { useEnvironmentQuery } from "../../state/query";
+import { roomsEnvironment } from "../../state/rooms";
+import { orderSubagentsTree } from "../room/roomInbox.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { attentionRequestLabel } from "./SidebarAttentionRows";
 import {
@@ -89,17 +95,69 @@ function roomActivity(
   const waiting = seatsIn(room, "waiting");
   if (waiting.length > 1) return listNames(waiting.map((seat) => seat.name));
   const running = seatsIn(room, "running");
+  const totalSubagents =
+    room.activeSubagentCount ??
+    sidebarRoomSeats(room).reduce((sum, seat) => sum + (seat.activeSubagentCount ?? 0), 0);
   if (running.length > 0) {
-    const [{ name }] = running as [SidebarRoomSeat];
-    return running.length === 1
-      ? gt({ context: "sidebar room, a member runs" })`${{ name }} is working`
-      : gt`${plural(
-          { count: running.length },
+    const [single] = running as [SidebarRoomSeat];
+    if (running.length === 1) {
+      const { name } = single;
+      const singleSubCount = single.activeSubagentCount ?? 0;
+      if (single.waitingOnChildren && singleSubCount > 0) {
+        return gt({
+          context: "sidebar room, a member waits for active subagents",
+        })`${{ name }} · ${plural(
+          { count: singleSubCount },
           {
-            one: part`${{ count: running.length }} member working`,
-            other: part`${{ count: running.length }} members working`,
+            one: part`Waiting for ${{ count: singleSubCount }} subagent`,
+            other: part`Waiting for ${{ count: singleSubCount }} subagents`,
           },
         )}`;
+      }
+      if (single.waitingOnChildren) {
+        return gt({
+          context: "sidebar room, a member waits for subagents",
+        })`${{ name }} is waiting for subagents`;
+      }
+      if (singleSubCount > 0) {
+        return gt({
+          context: "sidebar room, a member works with active subagents",
+        })`${{ name }} is working · ${plural(
+          { count: singleSubCount },
+          {
+            one: part`${{ count: singleSubCount }} subagent`,
+            other: part`${{ count: singleSubCount }} subagents`,
+          },
+        )}`;
+      }
+      return gt({ context: "sidebar room, a member runs" })`${{ name }} is working`;
+    }
+    const membersWorking = gt`${plural(
+      { count: running.length },
+      {
+        one: part`${{ count: running.length }} member working`,
+        other: part`${{ count: running.length }} members working`,
+      },
+    )}`;
+    if (totalSubagents > 0) {
+      return `${membersWorking} · ${gt`${plural(
+        { count: totalSubagents },
+        {
+          one: part`${{ count: totalSubagents }} subagent`,
+          other: part`${{ count: totalSubagents }} subagents`,
+        },
+      )}`}`;
+    }
+    return membersWorking;
+  }
+  if (totalSubagents > 0) {
+    return gt`${plural(
+      { count: totalSubagents },
+      {
+        one: part`${{ count: totalSubagents }} subagent running`,
+        other: part`${{ count: totalSubagents }} subagents running`,
+      },
+    )}`;
   }
   const failed = seatsIn(room, "failed");
   if (failed.length > 0) {
@@ -218,6 +276,35 @@ export function SidebarRoomToggle(
   );
 }
 
+export function SidebarSeatSubagentsBadge({ count }: { readonly count: number }) {
+  const gt = useGT();
+  if (count <= 0) return null;
+  const label = gt`${plural(
+    { count },
+    {
+      one: part`${{ count }} subagent running`,
+      other: part`${{ count }} subagents running`,
+    },
+  )}`;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span
+          role="img"
+          aria-label={label}
+          data-testid="sidebar-seat-subagents-badge"
+          className="inline-flex shrink-0 items-center gap-1 text-xs text-secondary-label tabular-nums"
+        />
+      }
+      side="top"
+      label={label}
+    >
+      <BotIcon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
+      {count}
+    </SharedTooltipTrigger>
+  );
+}
+
 export function SidebarSeatState({ seat }: { readonly seat: SidebarRoomSeat }) {
   const gt = useGT();
   const { state } = seat;
@@ -228,15 +315,30 @@ export function SidebarSeatState({ seat }: { readonly seat: SidebarRoomSeat }) {
           {attentionRequestLabel(gt, state.request)}
         </span>
       );
-    case "running":
+    case "running": {
+      const subCount = state.activeSubagentCount ?? seat.activeSubagentCount ?? 0;
+      const waitingOnChildren = state.waitingOnChildren ?? seat.waitingOnChildren ?? false;
+      const label =
+        waitingOnChildren && subCount > 0
+          ? gt({ context: "sidebar room member waiting for subagents" })`${plural(
+              { count: subCount },
+              {
+                one: part`Waiting for ${{ count: subCount }} subagent`,
+                other: part`Waiting for ${{ count: subCount }} subagents`,
+              },
+            )}`
+          : waitingOnChildren
+            ? gt({ context: "sidebar room member waiting for subagents" })`Waiting for subagents`
+            : gt({ context: "sidebar room member" })`Working`;
       return (
         <span className="inline-flex gap-1 text-xs">
-          {gt({ context: "sidebar room member" })`Working`}
+          {label}
           {state.startedMs === null ? null : (
             <WorkingDurationLabel environmentId={seat.environmentId} startedMs={state.startedMs} />
           )}
         </span>
       );
+    }
     case "failed":
       return (
         <span className="text-xs font-medium text-destructive-foreground">
@@ -247,6 +349,140 @@ export function SidebarSeatState({ seat }: { readonly seat: SidebarRoomSeat }) {
     case "idle":
       return <span className="text-xs">{gt({ context: "sidebar room member" })`Idle`}</span>;
   }
+}
+
+function subagentRoleFallback(gt: Gt, role: ProjectRoomSeatSubagentView["role"]): string {
+  switch (role) {
+    case "command":
+      return gt({ context: "room subagent role" })`Command`;
+    case "background_task":
+      return gt({ context: "room subagent role" })`Background task`;
+    case "monitor":
+      return gt({ context: "room subagent role" })`Monitor`;
+    case "provider_native":
+      return gt({ context: "room subagent role" })`Native subagent`;
+    case "app_owned":
+      return gt({ context: "room subagent role" })`Subagent`;
+  }
+}
+
+function SubagentNodeIcon({ subagent }: { readonly subagent: ProjectRoomSeatSubagentView }) {
+  if (subagent.role === "command") {
+    return <TerminalIcon aria-hidden className="size-3 shrink-0 text-sidebar-muted-foreground" />;
+  }
+  if (subagent.isRemote) {
+    return <GlobeIcon aria-hidden className="size-3 shrink-0 text-sidebar-muted-foreground" />;
+  }
+  return <BotIcon aria-hidden className="size-3 shrink-0 text-sidebar-muted-foreground" />;
+}
+
+/**
+ * Lighter indented child rows rendered below an expanded seat only when that seat has active
+ * subagents. Clicks navigate to the subagent's own thread, or to the parent seat's subagents pane
+ * for native/background children without a thread.
+ */
+export function SidebarRoomSeatSubagentRows(props: {
+  readonly room: SidebarRoom;
+  readonly seat: SidebarRoomSeat;
+  readonly isLead: boolean;
+  readonly routeKey: string | null;
+  readonly onOpen: (threadRef: ScopedThreadRef) => void;
+}) {
+  const { room, seat, isLead, routeKey, onOpen } = props;
+  const gt = useGT();
+  const shouldLoad = seat.waitingOnChildren || seat.activeSubagentCount > 0;
+  const sub = useEnvironmentQuery(
+    shouldLoad
+      ? roomsEnvironment.subscribe({
+          environmentId: room.environmentId,
+          input: { roomId: room.roomId },
+        })
+      : null,
+  );
+  if (!shouldLoad) return null;
+  const detailSeats = sub.data?.detail?.seats ?? [];
+  const matchingSeat = detailSeats.find((candidate) =>
+    seat.seatId !== null
+      ? candidate.seatId === seat.seatId
+      : candidate.environmentId === seat.environmentId && candidate.threadId === seat.threadId,
+  );
+  const ordered = orderSubagentsTree(matchingSeat?.activeSubagents);
+  if (ordered.length === 0) return null;
+  const parentRowId = isLead ? sidebarRoomRowId(room.key) : sidebarSeatRowId(room.key, seat.key);
+  const basePaddingRem = isLead ? 3.5 : 4.25;
+
+  return (
+    <>
+      {ordered.map(({ subagent, depth }) => {
+        const label = subagent.title.trim() || subagentRoleFallback(gt, subagent.role);
+        const childKey = subagent.threadId
+          ? `${subagent.environmentId}:${subagent.threadId}`
+          : null;
+        const isActive = childKey !== null && routeKey === childKey;
+        const targetRef = subagent.threadId
+          ? scopeThreadRef(subagent.environmentId, subagent.threadId)
+          : scopeThreadRef(seat.environmentId, seat.threadId);
+        const handleOpen = () => {
+          onOpen(targetRef);
+          if (!subagent.threadId) {
+            useRightPanelStore.getState().open(targetRef, "subagents");
+          }
+        };
+        const statusText = subagent.waitingForOwner
+          ? subagent.requestKind === "user_input"
+            ? gt({ context: "room subagent waiting for owner input" })`Needs answer`
+            : gt({ context: "room subagent waiting for owner approval" })`Needs approval`
+          : subagent.stepSummary || null;
+
+        return (
+          <li key={`${seat.key}:${subagent.id}`} className="list-none">
+            <div
+              role="button"
+              tabIndex={0}
+              aria-current={isActive ? "page" : undefined}
+              data-sidebar-parent={parentRowId}
+              data-testid="sidebar-row-room-subagent"
+              onClick={handleOpen}
+              onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return;
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                handleOpen();
+              }}
+              style={{ paddingInlineStart: `${basePaddingRem + depth * 0.75}rem` }}
+              className={cn(
+                "flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md pe-2.5 text-left text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                isActive && "bg-sidebar-row-active text-sidebar-foreground",
+              )}
+            >
+              <SubagentNodeIcon subagent={subagent} />
+              <span
+                dir={textDirection(label)}
+                className={cn(
+                  "min-w-0 flex-1 truncate text-start",
+                  subagent.waitingForOwner && "font-medium text-warning-foreground",
+                )}
+              >
+                {label}
+              </span>
+              {statusText ? (
+                <span
+                  className={cn(
+                    "max-w-28 shrink-0 truncate text-3xs",
+                    subagent.waitingForOwner
+                      ? "font-medium text-warning-foreground"
+                      : "text-sidebar-muted-foreground",
+                  )}
+                >
+                  {statusText}
+                </span>
+              ) : null}
+            </div>
+          </li>
+        );
+      })}
+    </>
+  );
 }
 
 export function SidebarSeatContext(props: { readonly percent: number }) {
@@ -331,6 +567,9 @@ export function SidebarRoomLinkRow(
           </span>
           {seat ? null : <SidebarRoomSummary room={room} />}
         </span>
+        {seat && seat.activeSubagentCount > 0 ? (
+          <SidebarSeatSubagentsBadge count={seat.activeSubagentCount} />
+        ) : null}
         {seat && seat.contextPercent !== null ? (
           <SidebarSeatContext percent={seat.contextPercent} />
         ) : null}

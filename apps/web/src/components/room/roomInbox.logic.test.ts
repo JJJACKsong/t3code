@@ -11,9 +11,15 @@ import {
 
 import {
   countOwnerUnreadSummaries,
+  dedupeRoomEntriesBySourceRunId,
   extractUnconfirmedHandles,
+  isRoomMilestone,
+  isRoomSeatActive,
+  orderSubagentsTree,
   resolveRoomDirectSendTarget,
   selectFailedSeats,
+  selectRoomLiveActivity,
+  selectRoomStreamingReply,
   selectRoomWork,
   selectTurnSummaryCards,
   sortRoomSeatsByPriority,
@@ -225,4 +231,167 @@ it("deduplicates unconfirmed delivery handles from ProjectRoomPostMessageResult"
   expect(
     extractUnconfirmedHandles({ unconfirmedHandles: ["remote-b", " ", "remote-b", "remote-c"] }),
   ).toEqual(["remote-b", "remote-c"]);
+});
+
+it("orders nested subagents safely and skips cycles without dropping entries", () => {
+  const ordered = orderSubagentsTree([
+    {
+      id: "grandchild",
+      parentId: "child",
+      title: "Grandchild",
+      role: "app_owned",
+      status: "running",
+      stepSummary: null,
+      startedAt: null,
+      threadId: ThreadId.make("t_gc"),
+      environmentId: EnvironmentId.make("env_1"),
+      waitingForOwner: false,
+      isRemote: false,
+    },
+    {
+      id: "root",
+      parentId: null,
+      title: "Root",
+      role: "app_owned",
+      status: "running",
+      stepSummary: "Inspecting",
+      startedAt: NOW,
+      threadId: ThreadId.make("t_root"),
+      environmentId: EnvironmentId.make("env_1"),
+      waitingForOwner: false,
+      isRemote: false,
+    },
+    {
+      id: "child",
+      parentId: "root",
+      title: "Child",
+      role: "provider_native",
+      status: "waiting",
+      stepSummary: "Needs approval",
+      startedAt: NOW,
+      threadId: null,
+      environmentId: EnvironmentId.make("env_1"),
+      waitingForOwner: true,
+      requestKind: "approval",
+      isRemote: false,
+    },
+    {
+      id: "cycle-a",
+      parentId: "cycle-b",
+      title: "Cycle A",
+      role: "command",
+      status: "running",
+      stepSummary: null,
+      startedAt: null,
+      threadId: null,
+      environmentId: EnvironmentId.make("env_1"),
+      waitingForOwner: false,
+      isRemote: false,
+    },
+    {
+      id: "cycle-b",
+      parentId: "cycle-a",
+      title: "Cycle B",
+      role: "command",
+      status: "running",
+      stepSummary: null,
+      startedAt: null,
+      threadId: null,
+      environmentId: EnvironmentId.make("env_1"),
+      waitingForOwner: false,
+      isRemote: false,
+    },
+  ]);
+
+  expect(ordered.map((node) => [node.subagent.id, node.depth])).toEqual([
+    ["root", 0],
+    ["child", 1],
+    ["grandchild", 2],
+    ["cycle-a", 0],
+    ["cycle-b", 1],
+  ]);
+});
+
+it("treats waitingOnChildren and activeSubagentCount as live seat activity", () => {
+  const lead = makeSeat({
+    seatId: RoomSeatId.make("lead"),
+    handle: RoomHandle.make("lead"),
+    role: "lead",
+    state: "idle",
+    waitingOnChildren: true,
+    activeSubagentCount: 2,
+  });
+  const idle = makeSeat({
+    seatId: RoomSeatId.make("idle"),
+    handle: RoomHandle.make("idle"),
+    state: "idle",
+  });
+  expect(isRoomSeatActive(lead)).toBe(true);
+  expect(isRoomSeatActive(idle)).toBe(false);
+  const activity = selectRoomLiveActivity([lead, idle]);
+  expect(activity.active.map((s) => s.handle)).toEqual(["lead"]);
+  expect(activity.waitingOnChildren.map((s) => s.handle)).toEqual(["lead"]);
+  expect(activity.activeSubagentCount).toBe(2);
+});
+
+it("exposes lead streaming reply only before a matching room entry is published and recognizes milestones", () => {
+  const lead = makeSeat({
+    seatId: RoomSeatId.make("lead"),
+    handle: RoomHandle.make("lead"),
+    role: "lead",
+    state: "working",
+    activeRunId: "run:stream" as never,
+  });
+  const streamingMsg = {
+    id: "msg:1" as never,
+    threadId: lead.threadId,
+    runId: "run:stream" as never,
+    role: "assistant" as const,
+    streaming: true,
+    text: "Working on it...",
+  };
+  expect(selectRoomStreamingReply(lead, lead.environmentId, [streamingMsg], [])?.text).toBe(
+    "Working on it...",
+  );
+
+  const postedEntry: ProjectRoomEntry = {
+    seq: 1,
+    id: RoomEntryId.make("room-milestone:1"),
+    roomId: RoomId.make("room_1"),
+    kind: "system",
+    fromSeatId: lead.seatId,
+    fromHandle: "lead",
+    toHandles: [],
+    wokenHandles: [],
+    proposedWakeHandles: [],
+    proposalApprovedAt: null,
+    visibility: "room",
+    sourceThreadId: lead.threadId,
+    sourceRunId: "run:stream" as never,
+    runStatus: null,
+    text: "Dispatched subagent",
+    createdAt: NOW,
+  };
+  expect(isRoomMilestone(postedEntry)).toBe(true);
+  expect(
+    selectRoomStreamingReply(lead, lead.environmentId, [streamingMsg], [postedEntry])?.text,
+  ).toBe("Working on it...");
+
+  const finalSummary: ProjectRoomEntry = {
+    ...postedEntry,
+    seq: 2,
+    id: RoomEntryId.make("summary:1"),
+    kind: "turn_summary",
+    runStatus: "completed",
+    text: "Done",
+  };
+  expect(
+    selectRoomStreamingReply(lead, lead.environmentId, [streamingMsg], [finalSummary]),
+  ).toBeUndefined();
+  expect(
+    dedupeRoomEntriesBySourceRunId([
+      finalSummary,
+      { ...finalSummary, seq: 3, id: RoomEntryId.make("post:1"), kind: "agent_post" },
+    ]).map((e) => e.kind),
+  ).toEqual(["agent_post"]);
 });

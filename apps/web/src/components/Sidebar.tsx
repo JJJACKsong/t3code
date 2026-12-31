@@ -350,7 +350,7 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
-import { SidebarRoomLinkRow } from "./sidebar/SidebarRoomRows";
+import { SidebarRoomLinkRow, SidebarRoomSeatSubagentRows } from "./sidebar/SidebarRoomRows";
 import {
   isSidebarRoomRowId,
   roomThreadSection,
@@ -4735,6 +4735,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           const seat = row.kind === "seat" ? row.seat : undefined;
                           const roomExpanded = row.kind === "room" && row.expanded;
                           const { environmentId, key, threadId } = seat ?? room.lead;
+                          const subagentSeat = seat ?? (roomExpanded ? room.lead : undefined);
+                          const subagentRows =
+                            subagentSeat &&
+                            (subagentSeat.activeSubagentCount > 0 ||
+                              subagentSeat.waitingOnChildren) ? (
+                              <SidebarRoomSeatSubagentRows
+                                key={`subagents:${room.key}:${subagentSeat.key}`}
+                                room={room}
+                                seat={subagentSeat}
+                                isLead={!seat}
+                                routeKey={routeRowThreadKey}
+                                onOpen={navigateToThread}
+                              />
+                            ) : null;
                           if (roomThreadByKey.has(key)) {
                             items.push(
                               renderThreadRow({
@@ -4745,6 +4759,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 ...(seat ? { seat } : { roomExpanded }),
                               }),
                             );
+                            if (subagentRows) items.push(subagentRows);
                             continue;
                           }
                           const reachable = allConnectedEnvironmentIds.includes(environmentId);
@@ -4777,6 +4792,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               />
                             ),
                           );
+                          if (subagentRows) items.push(subagentRows);
                           continue;
                         }
                         if (row.kind === "rooms-more") {

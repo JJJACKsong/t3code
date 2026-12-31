@@ -64,7 +64,12 @@ export function scopeSidebarRooms(input: {
 
 export type SidebarRoomSeatState =
   | { readonly kind: "waiting"; readonly request: HomeRequestKind | null }
-  | { readonly kind: "running"; readonly startedMs: number | null }
+  | {
+      readonly kind: "running";
+      readonly startedMs: number | null;
+      readonly waitingOnChildren?: boolean;
+      readonly activeSubagentCount?: number;
+    }
   | { readonly kind: "failed" | "finished" | "idle" };
 
 /** A member, the lead included. */
@@ -76,6 +81,8 @@ export interface SidebarRoomSeat {
   readonly seatId: RoomSeatId | null;
   readonly name: string;
   readonly state: SidebarRoomSeatState;
+  readonly waitingOnChildren: boolean;
+  readonly activeSubagentCount: number;
   /** How full the member's context is, once that needs a look. */
   readonly contextPercent: number | null;
 }
@@ -91,6 +98,8 @@ export interface SidebarRoom {
   readonly paused: boolean;
   readonly unreadCount: number;
   readonly activityMs: number | null;
+  readonly activeSubagentCount: number;
+  readonly waitingOnChildrenCount: number;
   readonly lead: SidebarRoomSeat;
   /** In the room's own order, so faces and rows stay put while states change. */
   readonly members: readonly SidebarRoomSeat[];
@@ -156,17 +165,36 @@ export function projectSidebarRooms(input: {
   const running = new Map(overview.running.map((entry) => [entry.key, entry]));
   const finished = new Map(overview.finished.map((entry) => [entry.key, entry]));
 
-  const stateOf = ({ environmentId, key, thread, tone }: RoomCardSeat): SidebarRoomSeatState => {
+  const stateOf = (
+    { environmentId, key, thread, tone }: RoomCardSeat,
+    waitingOnChildren: boolean,
+    activeSubagentCount: number,
+  ): SidebarRoomSeatState => {
     const request = waiting.get(key);
     if (request) return { kind: "waiting", request: request.request };
-    // The overview lets a listed subagent speak for its parent, but no room lists that subagent.
-    if (thread && tone === "attention" && !effectiveSnoozed(thread, { now })) {
-      return { kind: "waiting", request: homeRequest(thread) };
+    if (tone === "attention" && (!thread || !effectiveSnoozed(thread, { now }))) {
+      return { kind: "waiting", request: thread ? homeRequest(thread) : null };
     }
     const run = running.get(key);
-    if (run) return { kind: "running", startedMs: run.startedMs };
-    if (!thread && tone === "working" && linkById.get(environmentId) !== "offline") {
-      return { kind: "running", startedMs: null };
+    const hasChildren = waitingOnChildren || activeSubagentCount > 0;
+    if (run) {
+      return {
+        kind: "running",
+        startedMs: run.startedMs,
+        waitingOnChildren,
+        activeSubagentCount,
+      };
+    }
+    if (
+      (hasChildren || (!thread && tone === "working")) &&
+      linkById.get(environmentId) !== "offline"
+    ) {
+      return {
+        kind: "running",
+        startedMs: null,
+        waitingOnChildren,
+        activeSubagentCount,
+      };
     }
     if (tone === "failed") return { kind: "failed" };
     const result = finished.get(key);
@@ -184,13 +212,17 @@ export function projectSidebarRooms(input: {
     ).map((ref) => `${ref.environmentId}:${ref.threadId}`);
     const toSeat = (seat: RoomCardSeat): SidebarRoomSeat => {
       const detail = summary.seatSummaries?.[seatKeys.indexOf(seat.key)];
+      const waitingOnChildren = detail?.waitingOnChildren === true;
+      const activeSubagentCount = detail?.activeSubagentCount ?? 0;
       return {
         key: seat.key,
         environmentId: seat.environmentId,
         threadId: seat.threadId,
         seatId: detail?.seatId ?? null,
         name: seat.name,
-        state: stateOf(seat),
+        state: stateOf(seat, waitingOnChildren, activeSubagentCount),
+        waitingOnChildren,
+        activeSubagentCount,
         contextPercent:
           detail?.contextRatio != null &&
           !detail.contextUsageUnknown &&
@@ -205,6 +237,10 @@ export function projectSidebarRooms(input: {
       .map(toSeat);
     const seats = [lead, ...members];
     const states = new Set(seats.map((seat) => seat.state.kind));
+    const totalSubagents =
+      summary.activeSubagentCount ?? seats.reduce((sum, seat) => sum + seat.activeSubagentCount, 0);
+    const totalWaitingOnChildren =
+      summary.waitingOnChildrenCount ?? seats.filter((seat) => seat.waitingOnChildren).length;
     const held = roomCardSeats(card).filter((seat) => seat.thread !== null);
     if (
       held.length > 0 &&
@@ -229,7 +265,7 @@ export function projectSidebarRooms(input: {
         title: card.title,
         standing: states.has("waiting")
           ? "waiting"
-          : states.has("running")
+          : states.has("running") || totalSubagents > 0 || totalWaitingOnChildren > 0
             ? "running"
             : leadSection === "settled" || leadSection === "snoozed"
               ? "away"
@@ -239,6 +275,8 @@ export function projectSidebarRooms(input: {
         paused: summary.room.pausedAt != null,
         unreadCount: summary.ownerUnreadCount,
         activityMs: Number.isFinite(card.latestActivityMs) ? card.latestActivityMs : null,
+        activeSubagentCount: totalSubagents,
+        waitingOnChildrenCount: totalWaitingOnChildren,
         lead,
         members,
       },

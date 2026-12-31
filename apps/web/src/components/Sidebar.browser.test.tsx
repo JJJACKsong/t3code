@@ -50,7 +50,7 @@ import {
 } from "../state/entities";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { projectFaviconUrlAtom } from "../state/assets";
-import { roomSummariesByEnvironmentAtom } from "../state/rooms";
+import { roomsEnvironment, roomSummariesByEnvironmentAtom } from "../state/rooms";
 import {
   useConnectedEnvironmentIds,
   useEnvironmentIdentities,
@@ -1188,6 +1188,105 @@ describe("a thread listed at the top and again in its open project", () => {
       await vi.waitFor(() => expect(list.path()).toBe(`/local/${b.id}`));
       await list.click(seatRow(`mini:${elsewhere.threadId}`));
       await vi.waitFor(() => expect(list.path()).toBe(`/local/${x.id}`));
+    });
+
+    it("shows waitingOnChildren status, seat subagent badge, and clickable subagent child rows when expanded", async () => {
+      await using stack = new AsyncDisposableStack();
+      const childThreadId = ThreadId.make("sub-design-1");
+      const summaryWithSubagents = {
+        ...summary,
+        activeSubagentCount: 2,
+        waitingOnChildrenCount: 1,
+        seatSummaries: [
+          { seatId: "Lead", handle: "Lead", name: "Lead", state: "idle" },
+          {
+            seatId: "Design",
+            handle: "Design",
+            name: "Design",
+            state: "idle",
+            waitingOnChildren: true,
+            activeSubagentCount: 2,
+          },
+          { seatId: "Draw", handle: "Draw", name: "Draw", state: "idle" },
+          { seatId: "Export", handle: "Export", name: "Export", state: "idle" },
+        ],
+      } as unknown as ProjectRoomSummary;
+      const { Atom } = await import("effect/reactivity");
+      const subSpy = vi.spyOn(roomsEnvironment, "subscribe").mockReturnValue(
+        Atom.make(
+          AsyncResult.success({
+            rooms: [summaryWithSubagents],
+            detail: {
+              room: summary.room,
+              seats: [
+                {
+                  seatId: "Design",
+                  environmentId: web.environmentId,
+                  threadId: a.id,
+                  waitingOnChildren: true,
+                  activeSubagentCount: 2,
+                  activeSubagents: [
+                    {
+                      id: "sub:1",
+                      parentId: null,
+                      title: "Palette Explorer",
+                      role: "app_owned",
+                      status: "running",
+                      stepSummary: "Comparing contrast",
+                      startedAt: "2026-01-01T00:00:00.000Z",
+                      threadId: childThreadId,
+                      environmentId: web.environmentId,
+                      waitingForOwner: false,
+                      isRemote: false,
+                    },
+                    {
+                      id: "sub:2",
+                      parentId: "sub:1",
+                      title: "Icon Audit",
+                      role: "provider_native",
+                      status: "waiting",
+                      stepSummary: null,
+                      startedAt: "2026-01-01T00:00:05.000Z",
+                      threadId: null,
+                      environmentId: web.environmentId,
+                      waitingForOwner: true,
+                      requestKind: "approval",
+                      isRemote: false,
+                    },
+                  ],
+                },
+              ],
+              entries: [],
+              pendingRequests: [],
+              latestSeq: 0,
+              ownerUnreadCount: 0,
+              leadUnreadCount: 0,
+            },
+            archivedRoom: null,
+          }),
+        ) as never,
+      );
+      stack.defer(() => subSpy.mockRestore());
+
+      const list = await openRoom(
+        stack,
+        { threads: [x, a, b, c], rows: [roomRow, keyOf(c)] },
+        summaryWithSubagents,
+      );
+      expect(list.row(roomRow).textContent).toContain("Waiting for 2 subagents");
+      await userEvent.click(page.elementLocator(list.toggle()));
+      await vi.waitFor(() => expect(list.row(seatRow(keyOf(a)))).not.toBeNull());
+      expect(list.row(seatRow(keyOf(a))).textContent).toContain("Waiting for 2 subagents");
+      expect(
+        list.row(seatRow(keyOf(a))).querySelector('[data-testid="sidebar-seat-subagents-badge"]')
+          ?.textContent,
+      ).toBe("2");
+      await expect.element(page.getByText("Palette Explorer")).toBeVisible();
+      await expect.element(page.getByText("Icon Audit")).toBeVisible();
+      await expect.element(page.getByText("Needs approval")).toBeVisible();
+
+      await userEvent.click(page.getByText("Palette Explorer"));
+      await vi.waitFor(() => expect(list.path()).toBe(`/local/${childThreadId}`));
     });
 
     it("opens and closes with the arrow keys and keeps the open member in sight", async () => {

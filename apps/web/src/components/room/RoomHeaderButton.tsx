@@ -7,6 +7,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import {
   ArchiveIcon,
+  BotIcon,
   CheckIcon,
   ArrowLeftIcon,
   ListTreeIcon,
@@ -63,10 +64,15 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { RoomSelect } from "./RoomSelect";
 import { RoomSettingsDialog } from "./RoomSettingsDialog";
 import { StartRoomButton } from "./StartRoomButton";
+import { isRoomSeatActive, selectRoomLiveActivity } from "./roomInbox.logic";
 import { useRoomStop } from "./useRoomStop";
 
-function seatDotClass(state: string): string {
-  switch (state) {
+function seatDotClass(seat: {
+  readonly state: string;
+  readonly waitingOnChildren?: boolean | undefined;
+  readonly activeSubagentCount?: number | undefined;
+}): string {
+  switch (seat.state) {
     case "waiting_owner":
       return "bg-warning";
     case "error":
@@ -77,7 +83,9 @@ function seatDotClass(state: string): string {
     case "paused":
       return "bg-muted-foreground/70";
     default:
-      return "bg-muted-foreground/40";
+      return seat.waitingOnChildren || (seat.activeSubagentCount ?? 0) > 0
+        ? "bg-primary"
+        : "bg-muted-foreground/40";
   }
 }
 
@@ -199,12 +207,26 @@ export function RoomHeaderButton(props: {
     .filter((thread) => matchesThread(thread.title + " " + thread.project));
   const selectedThread = candidates.find((thread) => thread.id === existingThreadId);
 
-  const workingCount = seats.filter(
-    (seat) => seat.state === "cooking" || seat.state === "working",
-  ).length;
-  const attentionCount = seats.filter(
-    (seat) => seat.state === "waiting_owner" || seat.state === "error",
-  ).length;
+  const liveActivity = selectRoomLiveActivity(seats);
+  const activeSeatCount = liveActivity.active.length;
+  const waitingOwnerCount = liveActivity.waitingForOwner.length;
+  const waitingOnChildrenCount = liveActivity.waitingOnChildren.length;
+  const activeSubagentCount = liveActivity.activeSubagentCount;
+  const hasActiveWork = activeSeatCount > 0 || activeSubagentCount > 0;
+  const attentionCount = waitingOwnerCount + seats.filter((seat) => seat.state === "error").length;
+  const liveSummaryParts: string[] = [];
+  if (waitingOwnerCount > 0) {
+    liveSummaryParts.push(gt`${{ count: waitingOwnerCount }} awaiting action`);
+  }
+  if (waitingOnChildrenCount > 0) {
+    liveSummaryParts.push(gt`${{ count: waitingOnChildrenCount }} waiting on subagents`);
+  } else if (activeSeatCount > 0) {
+    liveSummaryParts.push(gt`${{ count: activeSeatCount }} active`);
+  }
+  if (activeSubagentCount > 0) {
+    liveSummaryParts.push(gt`${{ count: activeSubagentCount }} subagents`);
+  }
+  const liveSummaryTooltip = liveSummaryParts.join(" · ");
 
   const modelChoices = providers.flatMap((provider) =>
     provider.models.map((model) => ({
@@ -471,7 +493,7 @@ export function RoomHeaderButton(props: {
           </span>
         </Button>
       ) : null}
-      {workingCount > 0 ? (
+      {hasActiveWork ? (
         <Tooltip>
           <TooltipTrigger
             render={
@@ -499,6 +521,7 @@ export function RoomHeaderButton(props: {
               size="xs"
               variant="secondary"
               disabled={busy || stopping}
+              title={liveSummaryTooltip || undefined}
               className="shrink-0"
             />
           }
@@ -519,9 +542,18 @@ export function RoomHeaderButton(props: {
               </T>
             )}
           </span>
+          {activeSubagentCount > 0 ? (
+            <span
+              data-testid="room-header-subagent-count"
+              className="inline-flex items-center gap-0.5 text-3xs text-muted-foreground tabular-nums"
+            >
+              <BotIcon aria-hidden className="size-3" />
+              {activeSubagentCount}
+            </span>
+          ) : null}
           {attentionCount > 0 ? (
             <span aria-hidden className="inline-block size-1.5 rounded-full bg-warning" />
-          ) : workingCount > 0 ? (
+          ) : hasActiveWork ? (
             <span aria-hidden className="inline-block size-1.5 rounded-full bg-primary" />
           ) : null}
         </MenuTrigger>
@@ -529,10 +561,20 @@ export function RoomHeaderButton(props: {
         <MenuPopup align="end">
           <MenuGroup>
             <MenuGroupLabel>
-              <T>Room seats</T>
+              <span className="flex items-center justify-between gap-2">
+                <span>
+                  <T>Room seats</T>
+                </span>
+                {liveSummaryTooltip ? (
+                  <span className="text-3xs font-normal text-muted-foreground tabular-nums">
+                    {liveSummaryTooltip}
+                  </span>
+                ) : null}
+              </span>
             </MenuGroupLabel>
             {seats.map((seat) => {
               const isCurrent = seat.threadId === threadRef.threadId;
+              const subCount = seat.activeSubagentCount ?? 0;
               const openProps = trigger((intent) => {
                 openSideThread({
                   threadRef: { environmentId: seat.environmentId, threadId: seat.threadId },
@@ -545,6 +587,16 @@ export function RoomHeaderButton(props: {
                     }),
                 });
               });
+              const extraStateLabel =
+                seat.state === "waiting_owner"
+                  ? gt({ context: "room seat state: awaiting owner decision" })`waiting`
+                  : seat.waitingOnChildren && subCount > 0
+                    ? gt`${{ count: subCount }} subagents`
+                    : seat.waitingOnChildren
+                      ? gt`waiting on subagents`
+                      : subCount > 0
+                        ? gt`${{ count: subCount }} subagents`
+                        : null;
               return (
                 <MenuItem
                   key={seat.seatId}
@@ -553,9 +605,23 @@ export function RoomHeaderButton(props: {
                 >
                   <span
                     aria-hidden
-                    className={cn("size-1.5 shrink-0 rounded-full", seatDotClass(seat.state))}
+                    className={cn("size-1.5 shrink-0 rounded-full", seatDotClass(seat))}
                   />
                   <span className="min-w-0 flex-1 truncate">@{seat.name || seat.handle}</span>
+                  {extraStateLabel ? (
+                    <span
+                      className={cn(
+                        "shrink-0 text-3xs tabular-nums",
+                        seat.state === "waiting_owner"
+                          ? "font-medium text-warning-foreground"
+                          : isRoomSeatActive(seat)
+                            ? "text-primary"
+                            : "text-muted-foreground",
+                      )}
+                    >
+                      {extraStateLabel}
+                    </span>
+                  ) : null}
                   <span className="text-2xs text-muted-foreground">
                     {isCurrent
                       ? gt({ context: "room seat currently open" })`here`
@@ -600,7 +666,7 @@ export function RoomHeaderButton(props: {
             <span>{isPaused ? <T>Resume room</T> : <T>Pause room</T>}</span>
           </MenuItem>
           <MenuItem
-            variant={workingCount > 0 ? "destructive" : "default"}
+            variant={hasActiveWork ? "destructive" : "default"}
             disabled={operateDenied || stopping}
             onClick={() => void requestStop()}
           >
