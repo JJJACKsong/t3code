@@ -63,6 +63,8 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
 import {
   getAntigravitySendBlockReason,
+  MAX_HIDDEN_MOUNTED_TERMINAL_THREADS,
+  reconcileMountedTerminalThreadIds,
   resolveComposerProviderSelection,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
@@ -1224,5 +1226,19 @@ describe("reconcileProjectedSubagent", () => {
     expect(reconciled?.startedAt).toBe("2026-03-29T00:00:12.000Z");
     expect(reconciled?.completedAt).toBe("2026-03-29T00:00:20.000Z");
     expect(reconciled?.result).toBeNull();
+  });
+});
+
+describe("reconcileMountedTerminalThreadIds", () => {
+  it("caps hidden mounted terminal drawers at 2 and keeps the most recent", () => {
+    expect(MAX_HIDDEN_MOUNTED_TERMINAL_THREADS).toBe(2);
+    expect(
+      reconcileMountedTerminalThreadIds({
+        currentThreadIds: ["t1", "t2", "t3", "t4"],
+        openThreadIds: ["t1", "t2", "t3", "t4", "t5"],
+        activeThreadId: "t5",
+        activeThreadTerminalOpen: true,
+      }),
+    ).toEqual(["t3", "t4", "t5"]);
   });
 });

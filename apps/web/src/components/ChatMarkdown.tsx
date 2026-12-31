@@ -594,7 +594,7 @@ function blockFileLinkSources(
 }
 
 // Links and code spans never cross blocks: a streamed reply rescans only its open last block.
-const MAX_CACHED_BLOCK_CHARS = 2_000_000;
+const MAX_CACHED_BLOCK_CHARS = 500_000;
 const finishedBlockFileLinkSourcesByConfig = new Map<string, Map<string, BlockFileLinkSources>>();
 let cachedBlockChars = 0;
 

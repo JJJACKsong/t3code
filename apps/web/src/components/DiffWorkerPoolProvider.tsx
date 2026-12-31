@@ -19,11 +19,13 @@ export class DiffWorkerError extends Schema.TaggedError<DiffWorkerError>()("Diff
   }
 }
 
-const DIFF_WORKER_IDLE_TTL_MS = 120_000;
-function resolveDiffWorkerPoolSize() {
+export const DIFF_WORKER_IDLE_TTL_MS = 30_000;
+export const DIFF_WORKER_MAX_POOL_SIZE = 2;
+export const DIFF_WORKER_AST_LRU_CACHE_SIZE = 80;
+export function resolveDiffWorkerPoolSize() {
   const cores =
     typeof navigator === "undefined" ? 4 : Math.max(1, navigator.hardwareConcurrency || 4);
-  return Math.max(2, Math.min(6, Math.floor(cores / 2)));
+  return Math.max(1, Math.min(DIFF_WORKER_MAX_POOL_SIZE, Math.floor(cores / 2)));
 }
 let sharedWorkerPool:
   | {
@@ -63,7 +65,7 @@ function createDiffWorkerPool(poolSize: number) {
         }
       },
       poolSize,
-      totalASTLRUCacheSize: 240,
+      totalASTLRUCacheSize: DIFF_WORKER_AST_LRU_CACHE_SIZE,
     },
     {
       theme: themeName,

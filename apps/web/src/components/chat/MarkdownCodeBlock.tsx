@@ -29,13 +29,17 @@ import {
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
-const MAX_HIGHLIGHT_CACHE_ENTRIES = 500;
-const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 50 * 1024 * 1024;
+export const MAX_HIGHLIGHT_CACHE_ENTRIES = 200;
+export const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 12 * 1024 * 1024;
 
 const highlightedCodeCache = new LRUCache<string>(
   MAX_HIGHLIGHT_CACHE_ENTRIES,
   MAX_HIGHLIGHT_CACHE_MEMORY_BYTES,
 );
+
+export const __testing = {
+  highlightedCodeCache,
+};
 
 const THREAD_FIND_IGNORE_PROPS = {
   "data-thread-find-ignore": "",

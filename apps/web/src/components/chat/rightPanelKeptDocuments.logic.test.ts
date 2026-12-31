@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { RightPanelSurface } from "../../rightPanelStore";
-import { keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
+import { KEPT_DOCUMENT_LIMIT, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
 
 const workspaceFile = (relativePath: string): RightPanelSurface => ({
   id: `file:${relativePath}`,
@@ -34,12 +34,13 @@ describe("keptDocumentSurfaceIds", () => {
   const video = attachment("a2", "clip.mp4", "video/mp4");
   const surfaces = [report, sheet, deck, source, upload, video, diff];
 
-  it("keeps workspace and attachment documents while another tab is selected", () => {
+  it("keeps the most recently selected document while another tab is selected", () => {
+    expect(KEPT_DOCUMENT_LIMIT).toBe(1);
     let kept = keptDocumentSurfaceIds([], surfaces, report.id);
     kept = keptDocumentSurfaceIds(kept, surfaces, upload.id);
     for (const other of [diff, source, video]) {
       kept = keptDocumentSurfaceIds(kept, surfaces, other.id);
-      expect(kept).toEqual([upload.id, report.id]);
+      expect(kept).toEqual([upload.id]);
     }
   });
 
@@ -48,14 +49,14 @@ describe("keptDocumentSurfaceIds", () => {
     for (const surface of [report, sheet, deck, upload]) {
       kept = keptDocumentSurfaceIds(kept, surfaces, surface.id);
     }
-    expect(kept).toEqual([upload.id, deck.id, sheet.id]);
+    expect(kept).toEqual([upload.id]);
     expect(
       keptDocumentSurfaceIds(
         kept,
-        surfaces.filter((surface) => surface !== deck),
+        surfaces.filter((surface) => surface !== upload),
         video.id,
       ),
-    ).toEqual([upload.id, sheet.id]);
+    ).toEqual([]);
   });
 
   it("returns the same list when nothing changed, so the panel does not render again", () => {

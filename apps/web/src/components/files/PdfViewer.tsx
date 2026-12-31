@@ -99,11 +99,13 @@ function PdfPage(props: {
   const { document: pdf, index, width, onSize, onError } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Render the PDF page canvas and text layer, cancelling tasks and releasing pdf.js page resources on cleanup.
   useEffect(() => {
+    const pageCanvas = canvas.current;
     let cancelled = false;
     let paint: ReturnType<Awaited<ReturnType<PDFDocumentProxy["getPage"]>>["render"]> | undefined;
     let layer: TextLayer | undefined;
     let loadedPage: Awaited<ReturnType<PDFDocumentProxy["getPage"]>> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let buffer: HTMLCanvasElement | undefined;
     void (async () => {
       // A drag changes the width every frame. CSS scales the painted page until the width settles.
       if (painted.current === pdf)
@@ -120,10 +122,10 @@ function PdfPage(props: {
       const ratio = Math.min(
         2,
         window.devicePixelRatio || 1,
-        Math.sqrt((8 * 1024 * 1024) / (viewport.width * viewport.height)),
+        Math.sqrt((4 * 1024 * 1024) / (viewport.width * viewport.height)),
       );
       // Resizing a canvas blanks it, so the page paints off screen and replaces the old one whole.
-      const buffer = document.createElement("canvas");
+      buffer = document.createElement("canvas");
       buffer.width = Math.ceil(viewport.width * ratio);
       buffer.height = Math.ceil(viewport.height * ratio);
       paint = page.render({
@@ -139,12 +141,14 @@ function PdfPage(props: {
         viewport,
         textContentSource: page.streamTextContent(),
       });
+      const activeBuffer = buffer;
       const shown = paint.promise.then(() => {
         if (cancelled || !canvas.current) return;
-        canvas.current.width = buffer.width;
-        canvas.current.height = buffer.height;
-        canvas.current.getContext("2d", { alpha: false })?.drawImage(buffer, 0, 0);
-        buffer.width = 0;
+        canvas.current.width = activeBuffer.width;
+        canvas.current.height = activeBuffer.height;
+        canvas.current.getContext("2d", { alpha: false })?.drawImage(activeBuffer, 0, 0);
+        activeBuffer.width = 0;
+        activeBuffer.height = 0;
         painted.current = pdf;
       });
       const linked = page.getAnnotations({ intent: "display" }).then(async (annotations) => {
@@ -184,6 +188,14 @@ function PdfPage(props: {
       clearTimeout(timer);
       paint?.cancel();
       layer?.cancel();
+      if (buffer) {
+        buffer.width = 0;
+        buffer.height = 0;
+      }
+      if (pageCanvas) {
+        pageCanvas.width = 0;
+        pageCanvas.height = 0;
+      }
       // Release operator lists when virtual pages leave the viewport.
       void Promise.allSettled([paint?.promise]).then(() => loadedPage?.cleanup());
     };

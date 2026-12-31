@@ -66,7 +66,7 @@ import {
   recordProjectionArrayReplacement,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
-import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
+import { MAX_IDLE_THREAD_RESUMES, THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { removedEnvironmentIds } from "./environmentStreams.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
@@ -2012,6 +2012,7 @@ const make = Effect.gen(function* () {
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
   const activeStateKeys = new Set<string>();
+  const idleResumeOrder = new Set<string>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
@@ -2033,6 +2034,7 @@ const make = Effect.gen(function* () {
             const entries = activeResumes.get(environmentId);
             if (entries === undefined || entries.get(key) !== cache) return;
             entries.delete(key);
+            idleResumeOrder.delete(key);
             if (entries.size === 0) activeResumes.delete(environmentId);
           }),
       ),
@@ -2047,6 +2049,7 @@ const make = Effect.gen(function* () {
           if (activeStateKeys.has(key)) continue;
           cache.snapshot = undefined;
           cache.owner = undefined;
+          idleResumeOrder.delete(key);
         }
       }),
     ),
@@ -2056,10 +2059,28 @@ const make = Effect.gen(function* () {
     lookup: Effect.fn("EnvironmentThreads.sync")(function* (key: string) {
       const { environmentId, threadId } = parseThreadKey(key);
       const resume = yield* RcMap.get(resumes, key);
+      idleResumeOrder.delete(key);
       activeStateKeys.add(key);
       yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           activeStateKeys.delete(key);
+          const evictKeys: string[] = [];
+          if (activeResumes.get(environmentId)?.has(key)) {
+            idleResumeOrder.delete(key);
+            idleResumeOrder.add(key);
+            while (idleResumeOrder.size > MAX_IDLE_THREAD_RESUMES) {
+              const oldestKey = idleResumeOrder.values().next().value;
+              if (oldestKey === undefined) break;
+              idleResumeOrder.delete(oldestKey);
+              if (!activeStateKeys.has(oldestKey)) evictKeys.push(oldestKey);
+            }
+          } else {
+            idleResumeOrder.delete(key);
+          }
+          if (evictKeys.length === 0) return Effect.void;
+          return Effect.forEach(evictKeys, (evictKey) => RcMap.invalidate(resumes, evictKey), {
+            discard: true,
+          });
         }),
       );
       const state = yield* SubscriptionRef.make(

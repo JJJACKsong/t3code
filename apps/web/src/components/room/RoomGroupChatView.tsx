@@ -596,12 +596,17 @@ function RoomConversation(props: RoomGroupChatProps) {
   useLayoutEffect(() => {
     const el = scrollContainerRef.current;
     if (!el || !ready) return;
+    const syncSeenEntryKeys = () => {
+      const nextSeen = new Set<string>();
+      for (const entry of detail.entries) {
+        nextSeen.add(roomEntryCompositeKey(entry.roomId, entry.id));
+      }
+      seenEntryKeysRef.current = nextSeen;
+    };
     if (positioned.current !== generation) {
       positioned.current = generation;
       lastSeenSeqRef.current = detail.latestSeq;
-      for (const entry of detail.entries) {
-        seenEntryKeysRef.current.add(roomEntryCompositeKey(entry.roomId, entry.id));
-      }
+      syncSeenEntryKeys();
       const line = divider.current;
       el.scrollTop = line
         ? el.scrollTop + line.getBoundingClientRect().top - el.getBoundingClientRect().top - 12
@@ -617,9 +622,7 @@ function RoomConversation(props: RoomGroupChatProps) {
     });
     if (detail.latestSeq > lastSeenSeqRef.current && hasFreshEntry) {
       lastSeenSeqRef.current = detail.latestSeq;
-      for (const entry of detail.entries) {
-        seenEntryKeysRef.current.add(roomEntryCompositeKey(entry.roomId, entry.id));
-      }
+      syncSeenEntryKeys();
       if (isNearBottomRef.current && !find.open) {
         el.scrollTop = el.scrollHeight;
         setHasNewBelow(false);
@@ -628,6 +631,7 @@ function RoomConversation(props: RoomGroupChatProps) {
       }
     } else if (detail.latestSeq > lastSeenSeqRef.current) {
       lastSeenSeqRef.current = detail.latestSeq;
+      syncSeenEntryKeys();
     }
   }, [ready, detail.latestSeq, detail.entries, find.open, generation]);
 

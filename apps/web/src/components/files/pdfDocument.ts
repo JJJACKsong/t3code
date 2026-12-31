@@ -50,20 +50,60 @@ export class BinaryDataFactory {
   }
 }
 
+export const PDF_WORKER_IDLE_TTL_MS = 60_000;
+export const PDF_CANVAS_MAX_AREA_BYTES = 16 * 1024 * 1024;
+
+interface SharedPdfWorkerEntry {
+  readonly worker: PDFWorker;
+  refs: number;
+  idleTimer: ReturnType<typeof setTimeout> | undefined;
+}
+
 // Without a shared worker, pdf.js starts a worker and recompiles its 1.3 MB script for every document.
-let worker: PDFWorker | undefined;
+let sharedWorker: SharedPdfWorkerEntry | undefined;
+
+function acquirePdfWorker(): SharedPdfWorkerEntry {
+  const entry = (sharedWorker ??= { worker: new PDFWorker(), refs: 0, idleTimer: undefined });
+  if (entry.idleTimer !== undefined) {
+    clearTimeout(entry.idleTimer);
+    entry.idleTimer = undefined;
+  }
+  entry.refs += 1;
+  return entry;
+}
+
+function releasePdfWorker(entry: SharedPdfWorkerEntry): void {
+  entry.refs = Math.max(0, entry.refs - 1);
+  if (entry.refs > 0 || entry.idleTimer !== undefined) return;
+  entry.idleTimer = setTimeout(() => {
+    entry.idleTimer = undefined;
+    if (entry.refs > 0) return;
+    if (sharedWorker === entry) sharedWorker = undefined;
+    entry.worker.destroy();
+  }, PDF_WORKER_IDLE_TTL_MS);
+}
 
 export function openPdf(bytes: ArrayBuffer) {
-  worker ??= new PDFWorker();
-  return getDocument({
-    worker,
+  const entry = acquirePdfWorker();
+  const task = getDocument({
+    worker: entry.worker,
     data: new Uint8Array(bytes),
     useSystemFonts: true,
     useWorkerFetch: false,
     BinaryDataFactory,
     // PDF.js imports JavaScript decoders directly, bypassing BinaryDataFactory.
     wasmUrl: new URL(".", new URL(fallbackUrl, window.location.href)).href,
-    canvasMaxAreaInBytes: 32 * 1024 * 1024,
+    canvasMaxAreaInBytes: PDF_CANVAS_MAX_AREA_BYTES,
     useWasm: true,
   });
+  let released = false;
+  const originalDestroy = task.destroy.bind(task);
+  task.destroy = () => {
+    if (!released) {
+      released = true;
+      releasePdfWorker(entry);
+    }
+    return originalDestroy();
+  };
+  return task;
 }

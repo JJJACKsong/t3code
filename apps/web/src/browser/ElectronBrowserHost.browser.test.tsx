@@ -52,9 +52,16 @@ import {
   __resetClientSettingsPersistenceForTests,
   ensureClientSettingsHydrated,
 } from "~/hooks/useSettings";
-import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "~/previewStateStore";
+import {
+  applyPreviewDesktopState,
+  reconcilePreviewServerSessions,
+  resetPreviewStateForTests,
+} from "~/previewStateStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { acquireBrowserSurface, useBrowserSurfaceStore } from "./browserSurfaceStore";
 import { ElectronBrowserHost } from "./ElectronBrowserHost";
+import { BACKGROUND_PREVIEW_IDLE_TTL_MS } from "./hostedBrowserWebviewStyle";
+import { previewRuntimeTabId } from "./previewRuntimeTabId";
 
 const threadRef = scopeThreadRef(
   EnvironmentId.make("host-webview-order"),
@@ -71,6 +78,7 @@ const snapshot = (tabId: string, updatedAt: string): PreviewSessionSnapshot => (
 });
 
 function setup(): Disposable {
+  useBrowserSurfaceStore.setState({ activityByTabId: {}, byTabId: {} });
   __resetClientSettingsPersistenceForTests();
   mocks.getClientSettings.mockReset().mockResolvedValue(DEFAULT_CLIENT_SETTINGS);
   mocks.setClientSettings.mockReset().mockResolvedValue(undefined);
@@ -84,6 +92,7 @@ function setup(): Disposable {
   });
   return {
     [Symbol.dispose]() {
+      useBrowserSurfaceStore.setState({ activityByTabId: {}, byTabId: {} });
       resetPreviewStateForTests();
       __resetClientSettingsPersistenceForTests();
     },
@@ -156,5 +165,75 @@ describe("ElectronBrowserHost", () => {
     const after = webviews();
     expect(after).toHaveLength(2);
     expect(after.every((node, index) => node.isSameNode(before[index]!))).toBe(true);
+  });
+
+  it("evicts excess and idle human background webviews, protects exempt tabs, and restores URL on reopen", async () => {
+    using _state = setup();
+    using timers = fakeTimers();
+    const tabs = [
+      snapshot("tab_old", "2026-01-01T00:00:01.000Z"),
+      snapshot("tab_mid", "2026-01-01T00:00:02.000Z"),
+      snapshot("tab_new", "2026-01-01T00:00:03.000Z"),
+      snapshot("tab_pip", "2026-01-01T00:00:00.000Z"),
+    ];
+    reconcilePreviewServerSessions(threadRef, {
+      sessions: tabs,
+      serverEpoch: "server-a",
+      revision: 1,
+    });
+    applyPreviewDesktopState(threadRef, "tab_pip", {
+      hasWebContents: true,
+      navStatus: { _tag: "Idle" },
+      canGoBack: false,
+      canGoForward: false,
+      loading: false,
+      zoomFactor: 1,
+      pictureInPicture: true,
+      colorScheme: "system",
+      audioMuted: false,
+      audible: false,
+      controller: "none",
+      viewerSize: null,
+      favicon: null,
+    });
+
+    await using screen = await renderHost();
+    const mountedIds = () =>
+      [...screen.container.querySelectorAll("webview")]
+        .map((node) => node.getAttribute("data-preview-server-tab"))
+        .toSorted();
+
+    expect(mountedIds()).toEqual(["tab_mid", "tab_new", "tab_pip"]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // Switching back to the evicted tab restores its webview with its original URL.
+    const oldRuntimeId = previewRuntimeTabId(threadRef, "server-a", "tab_old");
+    await act(async () => {
+      acquireBrowserSurface(oldRuntimeId).present({ x: 0, y: 0, width: 800, height: 600 }, true);
+    });
+    const restored = screen.container.querySelector('webview[data-preview-server-tab="tab_old"]');
+    expect(restored?.getAttribute("src")).toBe("https://example.com/tab_old");
+
+    // After the idle TTL elapses, non-exempt background tabs unmount and release, while exempt tabs stay.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BACKGROUND_PREVIEW_IDLE_TTL_MS);
+    });
+    expect(mountedIds()).toEqual(["tab_old", "tab_pip"]);
+    // Drain the unmount release timer and async stopBrowserRecording microtask.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(mocks.closeTab).toHaveBeenCalledWith(
+      previewRuntimeTabId(threadRef, "server-a", "tab_mid"),
+    );
+    expect(mocks.closeTab).toHaveBeenCalledWith(
+      previewRuntimeTabId(threadRef, "server-a", "tab_new"),
+    );
+    expect(mocks.closeTab).not.toHaveBeenCalledWith(
+      previewRuntimeTabId(threadRef, "server-a", "tab_pip"),
+    );
+    timers[Symbol.dispose]();
   });
 });

@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { createComposerImageThumbnail, prepareImageForAttachment } from "./imageCompression";
+import { fakeTimers } from "../../test/render";
+import {
+  createComposerImageThumbnail,
+  IMAGE_WORKER_IDLE_TTL_MS,
+  prepareImageForAttachment,
+} from "./imageCompression";
 
 async function makeImage(
   colorSpace: PredefinedColorSpace,
@@ -98,5 +103,29 @@ describe("prepareImageForAttachment color", () => {
     expect(result.recompressed).toBe(true);
     expect(result.imageSize).toEqual({ width: 2000, height: 1333 });
     await expectSameColors(result.file, source);
+  });
+});
+
+describe("imageCompression worker idle termination", () => {
+  it("terminates the idle worker after 45s and recreates it on the next task", async () => {
+    expect(IMAGE_WORKER_IDLE_TTL_MS).toBe(45_000);
+    const terminate = vi.spyOn(Worker.prototype, "terminate");
+    const source = await makeImage("srgb", "#0000ff", "image/png");
+    const secondSource = await makeImage("srgb", "#00ff00", "image/png");
+    try {
+      using _timers = fakeTimers();
+      const first = await createComposerImageThumbnail(source);
+      expect(first).toMatch(/^data:image\/png;base64,/);
+
+      await vi.advanceTimersByTimeAsync(IMAGE_WORKER_IDLE_TTL_MS - 1);
+      expect(terminate).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(terminate).toHaveBeenCalledTimes(1);
+
+      const second = await createComposerImageThumbnail(secondSource);
+      expect(second).toMatch(/^data:image\/png;base64,/);
+    } finally {
+      terminate.mockRestore();
+    }
   });
 });
