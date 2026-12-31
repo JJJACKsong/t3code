@@ -31,6 +31,7 @@ import * as Story from "../../testkit/story/Story.ts";
 import { type HostRef, makeAtomRuntime } from "../../testkit/story/Runner.ts";
 import {
   AssetUrlMinter,
+  assetUrlStateFromResult,
   createAssetEnvironmentAtoms,
   makeRevisionedAssetUrlFamily,
   createProjectFaviconUrlAtomFamily,
@@ -502,6 +503,17 @@ describe("makeRevisionedAssetUrlFamily", () => {
     expect(requested).toEqual([resource]);
     expect(result._tag).toBe("Failure");
   });
+});
+
+it("distinguishes an absent media file from a disconnected host", () => {
+  const missing = new AssetWorkspaceAssetNotFoundError({ resource: revisionedResource });
+  const state = (error: unknown) =>
+    assetUrlStateFromResult(
+      AsyncResult.failure<AssetCreateUrlResult, unknown>(Cause.fail(error)),
+      "https://host.example",
+    );
+  expect(state(missing)).toEqual({ _tag: "Failure", reason: "file-not-found" });
+  expect(state(new Error("offline"))).toEqual({ _tag: "Failure" });
 });
 
 describe("retainShownAssetUrl", () => {

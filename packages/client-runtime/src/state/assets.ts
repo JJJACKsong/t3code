@@ -48,7 +48,7 @@ export type AssetUrlState =
   | { readonly _tag: "Loading" }
   | {
       readonly _tag: "Failure";
-      readonly reason?: "missing-file-access";
+      readonly reason?: "missing-file-access" | "file-not-found";
     }
   | {
       readonly _tag: "Success";
@@ -88,7 +88,15 @@ export function assetUrlStateFromResult(
   result: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>,
   httpBaseUrl: string | null,
 ): AssetUrlState {
-  if (result._tag === "Failure") return { _tag: "Failure" };
+  if (result._tag === "Failure") {
+    const error = Option.getOrNull(Cause.findErrorOption(result.cause));
+    return typeof error === "object" &&
+      error !== null &&
+      "_tag" in error &&
+      error._tag === "AssetWorkspaceAssetNotFoundError"
+      ? { _tag: "Failure", reason: "file-not-found" }
+      : { _tag: "Failure" };
+  }
   if (httpBaseUrl === null || result._tag !== "Success") return { _tag: "Loading" };
   const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
   if (url === null) return { _tag: "Failure" };

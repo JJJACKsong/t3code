@@ -1,4 +1,8 @@
 import "~/index.css";
+import { RegistryContext } from "@effect/atom-react";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { environmentThreadDetails } from "../state/threads";
+import { useSessionTaskTree } from "./useSessionTaskTree";
 import { emptyTaskboardLinkSummary, type TaskboardTask } from "@t3tools/contracts/taskboard";
 import {
   EnvironmentId,
@@ -31,6 +35,23 @@ const envId = EnvironmentId.make("env-local");
 const threadId = ThreadId.make("thread-main");
 const teamProjectId = ProjectId.make("proj-team");
 const t3ProjectId = ProjectId.make("proj-t3code");
+
+it("does not subscribe to a local draft when the task tree is disabled", async () => {
+  const registry = AtomRegistry.make();
+  const ref = { environmentId: envId, threadId: ThreadId.make("unsent") };
+  const detail = environmentThreadDetails.quietThreadAtom(ref);
+  function DraftTree() {
+    const tree = useSessionTaskTree({ ...ref, enabled: false });
+    return <span>{tree.isEmpty ? "empty" : "populated"}</span>;
+  }
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <DraftTree />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText("empty")).toBeVisible();
+  expect(registry.getNodes().has(detail)).toBe(false);
+});
 
 const state = {
   tasks: [] as TaskboardTask[],

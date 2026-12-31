@@ -75,13 +75,30 @@ JS
 
 task_count() {
   sqlite3 -readonly -bail -cmd '.timeout 5000' "$T3_HOME/userdata/statev2.sqlite" "
+    WITH held AS (
+      SELECT run_id, thread_id FROM orchestration_v2_projection_runs
+      WHERE status='queued' AND CASE WHEN json_valid(payload_json)
+        THEN json_type(payload_json,'$.queueHeld')='true' ELSE 0 END
+    )
     SELECT
-      (SELECT count(*) FROM orchestration_v2_projection_runs
-       WHERE coalesce(status,'') NOT IN ('cancelled','completed','failed','interrupted','rolled_back','superseded')) +
-      (SELECT count(*) FROM orchestration_v2_projection_run_attempts
-       WHERE coalesce(status,'') NOT IN ('cancelled','completed','failed','interrupted','rolled_back','superseded')) +
-      (SELECT count(*) FROM orchestration_v2_projection_provider_turns
-       WHERE coalesce(status,'') NOT IN ('cancelled','completed','failed','interrupted','superseded')) +
+      (SELECT count(*) FROM orchestration_v2_projection_runs r
+       WHERE coalesce(status,'') NOT IN ('cancelled','completed','failed','interrupted','rolled_back','superseded')
+         AND NOT EXISTS (SELECT 1 FROM held h WHERE h.run_id=r.run_id AND h.thread_id=r.thread_id)) +
+      (SELECT count(*) FROM orchestration_v2_projection_run_attempts a
+       WHERE coalesce(status,'') NOT IN ('cancelled','completed','failed','interrupted','rolled_back','superseded')
+         AND NOT EXISTS (SELECT 1 FROM held h WHERE a.status='pending'
+           AND h.run_id=a.run_id AND h.thread_id=a.thread_id)) +
+      (SELECT count(*) FROM orchestration_v2_projection_provider_turns t
+       WHERE coalesce(status,'') NOT IN ('cancelled','completed','failed','interrupted','superseded')
+         AND NOT EXISTS (
+           SELECT 1 FROM orchestration_v2_projection_run_attempts a
+           JOIN orchestration_v2_projection_runs r ON r.run_id=a.run_id AND r.thread_id=a.thread_id
+           WHERE t.status='running' AND a.attempt_id=t.run_attempt_id AND a.thread_id=t.thread_id
+             AND a.status='failed' AND r.status='failed' AND r.completed_at IS NOT NULL
+             AND EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_sessions s
+               WHERE s.thread_id=t.thread_id AND s.status='stopped')
+             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_sessions s
+               WHERE s.thread_id=t.thread_id AND coalesce(s.status,'')<>'stopped'))) +
       (SELECT count(*) FROM workflow_runs
        WHERE coalesce(status,'') NOT IN ('completed','stopped','skipped','cancelled','paused'));"
 }

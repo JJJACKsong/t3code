@@ -11,24 +11,43 @@ mkdir "$WORK/userdata"
 db="$WORK/userdata/statev2.sqlite"
 if wait_idle 2>/dev/null; then exit 1; fi
 test ! -e "$db"
+sqlite3 "$db" "CREATE TABLE orchestration_v2_projection_provider_sessions(thread_id TEXT, status TEXT);"
 for table in orchestration_v2_projection_runs orchestration_v2_projection_run_attempts \
     orchestration_v2_projection_provider_turns workflow_runs; do
-  sqlite3 "$db" "CREATE TABLE $table(status TEXT);"
+  sqlite3 "$db" "CREATE TABLE $table(status TEXT, run_id TEXT, attempt_id TEXT, run_attempt_id TEXT, thread_id TEXT, completed_at TEXT, payload_json TEXT);"
 done
 test "$(task_count)" = 0
 for table in orchestration_v2_projection_runs orchestration_v2_projection_run_attempts \
     orchestration_v2_projection_provider_turns workflow_runs; do
-  sqlite3 "$db" "INSERT INTO $table VALUES ('running'),('completed'),('unexpected');"
+  sqlite3 "$db" "INSERT INTO $table(status) VALUES ('running'),('completed'),('unexpected');"
   test "$(task_count)" = 2
   sqlite3 "$db" "UPDATE $table SET status='completed';"
 done
+sqlite3 "$db" <<'SQL'
+INSERT INTO orchestration_v2_projection_runs(status,run_id,thread_id,payload_json)
+  VALUES ('queued','q','one','{"queueHeld":true}'),('queued','q2','other','{"queueHeld":false}');
+INSERT INTO orchestration_v2_projection_runs(status,run_id,thread_id,completed_at)
+  VALUES ('failed','r','two','done');
+INSERT INTO orchestration_v2_projection_run_attempts(status,run_id,thread_id,attempt_id)
+  VALUES ('pending','q','one','a'),('failed','r','two','b');
+INSERT INTO orchestration_v2_projection_provider_turns(status,run_attempt_id,thread_id)
+  VALUES ('running','b','two'),('running','orphan','two');
+INSERT INTO orchestration_v2_projection_provider_sessions VALUES ('two','stopped');
+SQL
+test "$(task_count)" = 2
+sqlite3 "$db" "UPDATE orchestration_v2_projection_provider_sessions SET status='running';
+  UPDATE orchestration_v2_projection_runs SET payload_json='{}' WHERE run_id='q';"
+test "$(task_count)" = 5
+sqlite3 "$db" "UPDATE orchestration_v2_projection_runs SET status='completed';
+  UPDATE orchestration_v2_projection_run_attempts SET status='completed';
+  UPDATE orchestration_v2_projection_provider_turns SET status='completed';"
 # A task starts between two samples. A single idle sample must never release the gate.
 (
   samples=0
   sleep() {
     samples=$((samples+1))
     case "$samples" in
-      1) sqlite3 "$db" "INSERT INTO workflow_runs VALUES ('running');" ;;
+      1) sqlite3 "$db" "INSERT INTO workflow_runs(status) VALUES ('running');" ;;
       2) sqlite3 "$db" "UPDATE workflow_runs SET status='completed';" ;;
       3|4) ;;
       *) exit 1 ;;
