@@ -13,6 +13,7 @@ jobs:
       APP_VARIANT: development
       EXPO_NO_TELEMETRY: "1"
       T3CODE_MOBILE_UPDATES_ENABLED: "0"
+      T3CODE_ANDROID_VERSION_CODE: ${{ github.run_number }}
     steps:
       - name: Check out source
         run: |
@@ -33,6 +34,7 @@ jobs:
           for key in T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_JWT_TEMPLATE T3CODE_RELAY_URL; do
             grep -E "^${key}=.+" .env.example >> "$GITHUB_ENV"
           done
+          echo "T3CODE_MOBILE_VERSION=2.6.3-${GITHUB_SHA:0:10}" >> "$GITHUB_ENV"
       - run: ./node_modules/.bin/expo prebuild --platform android --no-install
         working-directory: apps/mobile
       - name: Build standalone ARM64 APK
@@ -44,7 +46,9 @@ jobs:
         run: |
           apk=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
-          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.t3tools.t3code.dev'"
+          badging=$("$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$apk")
+          echo "$badging" | grep -F "package: name='com.t3tools.t3code.dev'"
+          echo "$badging" | grep -F "versionCode='${T3CODE_ANDROID_VERSION_CODE}'"
           fingerprint=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk" | awk '/certificate SHA-256 digest:/ { print $NF; exit }')
           test "$fingerprint" = fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c
           unzip -p "$apk" assets/app.config | jq -e '

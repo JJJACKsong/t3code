@@ -28,6 +28,25 @@ const observeEndpointUrl = repoEnv.T3CODE_RELAY_URL?.trim()
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
 
+function resolveAndroidVersionCode(raw: string | undefined): number | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(
+      `T3CODE_ANDROID_VERSION_CODE must be a positive integer (received ${JSON.stringify(raw)}).`,
+    );
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > 2_100_000_000) {
+    throw new Error(
+      `T3CODE_ANDROID_VERSION_CODE must be between 1 and 2100000000 (received ${JSON.stringify(raw)}).`,
+    );
+  }
+  return parsed;
+}
+
+const androidVersionCode = resolveAndroidVersionCode(repoEnv.T3CODE_ANDROID_VERSION_CODE);
+
 if (
   isIosPersonalTeamBuild &&
   (!personalTeamBundleIdentifier ||
@@ -304,6 +323,7 @@ const config: ExpoConfig = {
   android: {
     icon: variant.assets.appIcon,
     package: variant.androidPackage,
+    ...(androidVersionCode !== undefined ? { versionCode: androidVersionCode } : {}),
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),
