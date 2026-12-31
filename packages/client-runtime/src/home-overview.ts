@@ -213,14 +213,15 @@ export function projectHomeOverview(input: {
     // Settling a plan or a result is how a user puts it away.
     const putAway = thread.settledOverride === "settled";
     const request = homeRequest(thread);
-    if (request !== null) {
-      if (request === "plan" && putAway) continue;
+    const childRequest = member?.seat.hasActiveChildren && member.seat.tone === "attention";
+    if (request !== null || childRequest) {
+      if (!childRequest && request === "plan" && putAway) continue;
       allWaiting.push({ ...entry, thread, request, sinceMs: waitingSinceMs(thread) });
       continue;
     }
     if (input.environmentId !== null && thread.environmentId !== input.environmentId) continue;
     const status = resolveThreadListStatus(thread);
-    if (RUNNING_STATUSES.has(status)) {
+    if (RUNNING_STATUSES.has(status) || member?.seat.hasActiveChildren) {
       if (linkById.get(thread.environmentId) === "offline") continue;
       if (member && status !== "waiting") {
         workingSeatsByRoom.set(member.card.key, (workingSeatsByRoom.get(member.card.key) ?? 0) + 1);
@@ -582,4 +583,7 @@ export function openThreadStatus(
 
 /** Whether a room member asks for something the user did not put off. Its tone leaves out plans. */
 export const seatNeedsUser = (seat: RoomCardSeat, now: string): boolean =>
-  seat.thread === null ? seat.tone === "attention" : threadNeedsUser(seat.thread, now);
+  seat.thread === null
+    ? seat.tone === "attention"
+    : !effectiveSnoozed(seat.thread, { now }) &&
+      (threadAsks(seat.thread) || (!!seat.hasActiveChildren && seat.tone === "attention"));

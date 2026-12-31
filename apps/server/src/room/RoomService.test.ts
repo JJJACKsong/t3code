@@ -21,6 +21,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  isRoomMilestone,
   PROJECT_ROOM_WS_METHODS,
   ProjectRoomError,
   ROOM_DELTA_MAX_CHARS,
@@ -332,6 +333,19 @@ it.effect(
         const final = yield* service.updateSeat(change);
         expect(archives).toEqual([source, next]);
         expect(final.room.leadThreadId).toBe(last);
+        expect(final.seats[0]).toMatchObject({
+          state: "cooking",
+          waitingOnChildren: true,
+          activeSubagentCount: 1,
+          activeSubagents: [
+            { id: child.id, environmentId: "env:b", threadId: "thread:b", isRemote: true },
+          ],
+        });
+        expect((yield* service.listRooms({})).rooms[0]).toMatchObject({
+          workingCount: 1,
+          activeSubagentCount: 1,
+          waitingOnChildrenCount: 1,
+        });
         expect(yield* service.directorWork(final.seats[0]!)).toContain("#1 doing 执行中");
         expect(yield* store.directorSources(ENV_ID, last, 1)).toEqual([next, source]);
         expect(yield* store.directorSources(ENV_ID, last, 3)).toEqual([]);
@@ -384,6 +398,7 @@ it.effect(
             event: { type: "subagent.updated", threadId: source, payload: child },
           });
         yield* Deferred.await(resultSeen);
+        expect((yield* service.getRoom({ roomId: room.id })).seats[0]?.activeSubagentCount).toBe(0);
         expect((yield* projected.get({ id: 1 })).remoteWork?.[0]?.summary).toBe("PRIVATE_RESULT");
         const entries = db
           .prepare("SELECT text FROM project_room_entries WHERE id LIKE 'director-result:%'")
@@ -1504,6 +1519,17 @@ it.effect(
 
           // Delivery failure in agentSendSeat MUST fail, release hop budget, and NOT mark woken.
           const snapBefore = yield* service.getRoom({ roomId });
+          expect(snapBefore.seats.find((s) => s.handle === "advisor")).toMatchObject({
+            state: "working",
+            waitingOnChildren: true,
+            activeSubagentCount: 1,
+            activeSubagents: [{ id: "bg-1", role: "background_task" }],
+          });
+          expect((yield* service.listRooms({})).rooms[0]).toMatchObject({
+            workingCount: 1,
+            activeSubagentCount: 1,
+            waitingOnChildrenCount: 1,
+          });
           const peerSeat = snapBefore.seats.find((s) => s.handle === "peer")!;
           sendFailures.add(peerSeat.threadId);
           const failedSend = yield* Effect.exit(
@@ -1623,6 +1649,193 @@ it.effect(
           );
           expect(summariesAfterLeadEvent.length).toBe(1);
           expect(yield* store.getObserverSequence()).toBeGreaterThanOrEqual(leadLateSeq);
+          const childThread = ThreadId.make("thread:child");
+          const work = {
+            id: "child-job",
+            threadId: advisorThread,
+            runId: runBgId,
+            childThreadId: childThread,
+            origin: "app_owned",
+            status: "running",
+            result: null,
+            startedAt: DateTime.makeUnsafe(NOW),
+            prompt: "PRIVATE_PROMPT",
+          };
+          const native = { ...work, id: "native", childThreadId: null, origin: "provider_native" };
+          const remote = {
+            ...work,
+            id: "remote",
+            childThreadId: null,
+            remoteChild: { environmentId: "env:peer", threadId: "child-remote" },
+          };
+          advisorRecord.subagents = [work, native, remote];
+          advisorRecord.turnItems.push({
+            ...work,
+            id: "item",
+            type: "subagent",
+            subagentId: work.id,
+          });
+          const task = {
+            thread: {
+              ...makeThread(childThread, "full-access", "default"),
+              lineage: {
+                relationshipToParent: "subagent",
+                parentThreadId: advisorThread,
+                rootThreadId: advisorThread,
+              },
+            },
+            runs: [{ id: "child-run", ordinal: 1, status: "running" }],
+            runtimeRequests: [] as { id: string; status: string; kind: string }[],
+            providerThreads: [],
+            turnItems: [
+              {
+                type: "command_execution",
+                runId: "child-run",
+                status: "running",
+                input: "PRIVATE_COMMAND",
+                output: "PRIVATE_OUTPUT",
+              },
+            ],
+          };
+          threadRecords.set(childThread, task);
+          const emit = Effect.fnUntraced(function* (
+            threadId: ThreadId,
+            type: string,
+            payload: unknown,
+          ) {
+            const done = yield* Deferred.make<void>();
+            observerMilestone = { target: ++eventSeq, done };
+            yield* PubSub.publish(eventPubSub, {
+              sequence: eventSeq,
+              event: { type, threadId, payload },
+            });
+            yield* Deferred.await(done);
+          });
+          const beforeCalls = sentCalls.length;
+          for (const child of [work, native, remote, work])
+            yield* emit(advisorThread, "subagent.updated", child);
+          yield* TestClock.adjust("400 millis");
+          const activity = (yield* service.getRoom({ roomId })).seats.find(
+            (seat) => seat.handle === "advisor",
+          );
+          expect(activity).toMatchObject({
+            state: "working",
+            waitingOnChildren: true,
+            activeStartedAt: NOW,
+            activeSubagentCount: 3,
+          });
+          expect(activity?.activeSubagents?.[0]?.stepSummary).toBe("正在执行命令");
+          expect(JSON.stringify(activity)).not.toContain("PRIVATE_");
+          expect((yield* service.listRooms({})).rooms[0]).toMatchObject({
+            workingCount: 1,
+            activeSubagentCount: 3,
+          });
+          const ready = yield* Deferred.make<void>();
+          const update = yield* service.subscribe({ roomId }).pipe(
+            Stream.tap((event) =>
+              event.type === "snapshot" ? Deferred.succeed(ready, undefined) : Effect.void,
+            ),
+            Stream.drop(1),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+          yield* Deferred.await(ready);
+          task.turnItems[0]!.type = "file_search";
+          yield* emit(childThread, "turn-item.updated", task.turnItems[0]);
+          yield* TestClock.adjust("400 millis");
+          const pushed = yield* Fiber.join(update);
+          expect(
+            pushed._tag === "Some" &&
+              pushed.value.detail?.seats.find((seat) => seat.handle === "advisor")
+                ?.activeSubagents?.[0]?.stepSummary,
+          ).toBe("正在检索文件");
+          task.runtimeRequests.push({ id: "req", status: "pending", kind: "command" });
+          yield* emit(childThread, "runtime-request.updated", task.runtimeRequests[0]);
+          yield* TestClock.adjust("400 millis");
+          expect((yield* service.listRooms({})).rooms[0]).toMatchObject({
+            attentionCount: 1,
+            workingCount: 1,
+          });
+          expect(
+            (yield* service.getRoom({ roomId })).seats.find((seat) => seat.handle === "advisor")
+              ?.state,
+          ).toBe("waiting_owner");
+          advisorRecord.subagents = [work, native, remote].map((agent) => ({
+            ...agent,
+            status: "completed",
+          }));
+          advisorRecord.turnItems.pop();
+          for (const status of ["completed", "completed", "failed", "failed"])
+            yield* emit(advisorThread, "subagent.updated", {
+              ...work,
+              status,
+              result: "PRIVATE_RESULT",
+            });
+          const after = yield* service.getRoom({ roomId });
+          const milestones = after.entries.filter(isRoomMilestone);
+          expect(milestones).toHaveLength(4);
+          expect(milestones.some((entry) => entry.text.includes("全部结束"))).toBe(true);
+          expect(
+            milestones.every(
+              (entry) =>
+                entry.injectToDelta === false &&
+                entry.wokenHandles.length === 0 &&
+                !entry.text.includes("PRIVATE_"),
+            ),
+          ).toBe(true);
+          advisorRecord.subagents = Array.from({ length: 25 }, (_, i) => ({
+            ...native,
+            id: "job-" + i,
+          }));
+          const many = (yield* service.getRoom({ roomId })).seats.find(
+            (seat) => seat.handle === "advisor",
+          );
+          expect(many?.activeSubagentCount).toBe(25);
+          expect(many?.activeSubagents).toHaveLength(20);
+          const leadRecord = threadRecords.get(leadThread)!;
+          const replyRun = RunId.make("run:reply");
+          leadRecord.runs.push({
+            id: replyRun,
+            ordinal: 2,
+            status: "running",
+            startedAt: DateTime.makeUnsafe(NOW),
+          });
+          leadRecord.turnItems.push({
+            id: "reply",
+            type: "assistant_message",
+            runId: replyRun,
+            messageId: "msg:reply",
+            status: "running",
+            text: "PRIVATE_DRAFT",
+          });
+          const liveLead = (yield* service.getRoom({ roomId })).seats.find(
+            (seat) => seat.threadId === leadThread,
+          );
+          expect(liveLead).toMatchObject({
+            activeRunId: replyRun,
+            activeMessageId: "msg:reply",
+            activeStepSummary: "正在回复",
+          });
+          expect(JSON.stringify(liveLead)).not.toContain("PRIVATE_DRAFT");
+          const explicit = yield* service.agentPost({
+            roomId,
+            callerThreadId: leadThread,
+            text: "posted",
+            wakeMode: "none",
+          });
+          expect(explicit.entry).toMatchObject({
+            sourceEnvironmentId: ENV_ID,
+            sourceRunId: replyRun,
+          });
+          expect(sentCalls).toHaveLength(beforeCalls);
+          expect(after.entries.filter((e) => e.kind === "turn_summary")).toHaveLength(1);
+          expect(
+            (yield* store.getUnreadWindowForSeat({
+              roomId,
+              seat: peerSeat,
+              limit: 100,
+            })).entries.some(isRoomMilestone),
+          ).toBe(false);
         }).pipe(Effect.provide(testLayer), Effect.scoped);
       } finally {
         db.close();
@@ -1717,6 +1930,8 @@ it.effect(
                 ),
         } as never);
 
+        let remoteWaiting = false;
+        let remoteApproval = false;
         const fakePeerMcp = PeerMcpClient.PeerMcpClient.of({
           call: (input: any) => {
             peerCalls.push({
@@ -1752,7 +1967,10 @@ it.effect(
                   title: "@worker · remote",
                   createdBy: "user",
                   creationSource: "web",
-                  status: "idle",
+                  status: remoteWaiting ? "waiting" : "idle",
+                  pendingBackgroundTasks: remoteWaiting
+                    ? [{ taskId: "remote-task", kind: "subagent" }]
+                    : [],
                   latestRunId: null,
                   activeRunId: null,
                   providerInstanceId: "codex",
@@ -1786,7 +2004,10 @@ it.effect(
               return Effect.succeed({
                 threadId: REMOTE_THREAD,
                 activeProviderThreadId: "pt:remote-1",
-                pendingRequests: [],
+                milestones: remoteWaiting ? [{ runId: "remote-batch", phase: "started" }] : [],
+                pendingRequests: remoteApproval
+                  ? [{ requestId: "approval", kind: "approval", title: "Approve" }]
+                  : [],
                 contextUsage: null,
                 completedRuns: [
                   {
@@ -1994,6 +2215,24 @@ it.effect(
               (e) => e.kind === "turn_summary" && e.sourceThreadId === REMOTE_THREAD,
             ).length,
           ).toBe(0);
+
+          remoteWaiting = true;
+          const remoteView = Effect.map(service.getRoom({ roomId }), (snapshot) =>
+            snapshot.seats.find((s) => s.seatId === remoteSeat.seatId),
+          );
+          expect(yield* remoteView).toMatchObject({
+            state: "working",
+            waitingOnChildren: true,
+            activeSubagentCount: 1,
+          });
+          remoteApproval = true;
+          expect(yield* remoteView).toMatchObject({
+            state: "waiting_owner",
+            pendingRequestCount: 1,
+          });
+          expect((yield* store.listEntries({ roomId })).filter(isRoomMilestone)).toHaveLength(1);
+          remoteWaiting = remoteApproval = false;
+          expect(yield* remoteView).toMatchObject({ state: "idle", pendingRequestCount: 0 });
 
           // 5. Offline remote seat fails explicitly on sendSeat and handoffSeat without advancing gen.
           remoteOnline = false;

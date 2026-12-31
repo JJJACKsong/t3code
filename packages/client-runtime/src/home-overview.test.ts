@@ -173,6 +173,20 @@ describe("projectHomeOverview", () => {
     expect(ids(overview([asks(at(50))]).waiting)).toEqual(["asks"]);
   });
 
+  it("keeps inherited work and questions visible when the new lead thread is idle", () => {
+    const lead = thread("lead");
+    const card = room("covers", [lead]);
+    const live = {
+      ...card,
+      lead: { ...card.lead, hasActiveChildren: true, tone: "working" as const },
+    };
+    expect(ids(overview([lead], { rooms: [live] }).running)).toEqual(["lead"]);
+    expect(roomConversationStanding(live, NOW)).toMatchObject({ running: true, waits: false });
+    const asking = { ...live, lead: { ...live.lead, tone: "attention" as const } };
+    expect(ids(overview([lead], { rooms: [asking] }).waiting)).toEqual(["lead"]);
+    expect(roomConversationStanding(asking, NOW)).toMatchObject({ running: true, waits: true });
+  });
+
   it("names the room of its members and lists shared work once", () => {
     const lead = thread("lead", working(at(1), true));
     const editor = thread("editor", working(at(2)));

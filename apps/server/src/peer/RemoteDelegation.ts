@@ -1183,14 +1183,12 @@ const make = Effect.gen(function* () {
             })),
             ...approvals.map((requestId) => ({ requestId, kind: "approval" as const })),
           ];
-    if (
-      task.taskboardTaskId !== undefined &&
-      (waited.timedOut || waited.pendingQuestionRequestIds !== undefined)
-    ) {
-      const waitingForInput = pendingRequests?.length
-        ? true
-        : waited.pendingQuestionRequestIds === undefined && waited.status === "waiting";
-      const progress = waited.currentStep?.slice(0, 256) ?? "";
+    if (waited.timedOut || waited.pendingQuestionRequestIds !== undefined) {
+      const waitingForInput = !!pendingRequests?.length;
+      const progress =
+        task.taskboardTaskId !== undefined
+          ? (waited.currentStep?.slice(0, 256) ?? "")
+          : (/^\d{1,5}\/\d{1,5}\b/u.exec(waited.currentStep ?? "")?.[0] ?? "");
       if (
         canonicalJsonDigest(remote.pendingRequests ?? []) !==
           canonicalJsonDigest(pendingRequests ?? []) ||
@@ -1209,7 +1207,7 @@ const make = Effect.gen(function* () {
           })
           .pipe(
             Effect.catch(() =>
-              Effect.logWarning("Could not record remote board progress", { taskId }),
+              Effect.logWarning("Could not record remote task progress", { taskId }),
             ),
           );
       }

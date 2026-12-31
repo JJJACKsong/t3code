@@ -13,6 +13,7 @@ import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
   ProjectRoomArtifactRef,
+  ProjectRoomSeatActivity,
   RoomAgentWakeMode,
   RoomContextPolicy,
   RoomEnvironmentStatus,
@@ -359,6 +360,16 @@ const RoomPeerBindTool = Tool.make("t3_room_peer_bind", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
 
 export const RoomPeerSeatStateResult = Schema.Struct({
+  activity: Schema.optional(ProjectRoomSeatActivity),
+  milestones: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        runId: RunId,
+        phase: Schema.Literals(["started", "completed", "failed", "stopped", "settled"]),
+      }),
+    ),
+  ),
+  runStatus: Schema.optional(Schema.String),
   threadId: ThreadId,
   activeProviderThreadId: Schema.NullOr(Schema.String),
   pendingRequests: Schema.Array(

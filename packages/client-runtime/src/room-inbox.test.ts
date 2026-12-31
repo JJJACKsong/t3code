@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   IsoDateTime,
+  MessageId,
   ProjectId,
   RunId,
   RuntimeRequestId,
@@ -22,6 +23,10 @@ import { presentThreadShell, type EnvironmentThreadShell } from "./state/models.
 import { v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 import {
   dedupeRoomEntriesById,
+  selectActiveSeats,
+  selectRoomLiveActivity,
+  selectRoomStreamingReply,
+  isRoomMilestone,
   filterNewRoomEntriesAfter,
   roomEntryCompositeKey,
   roomLinkCards,
@@ -95,6 +100,82 @@ function makeEntry(
     ...overrides,
   };
 }
+
+it("keeps live child work on the lead while approvals remain visible", () => {
+  const lead = {
+    role: "lead",
+    state: "waiting_owner",
+    activeSubagentCount: 2,
+    waitingOnChildren: true,
+  } as const;
+  const worker = { role: "seat", state: "working" } as const;
+  const seats = [worker, lead, { ...worker, environmentStatus: "offline" as const }];
+  expect(selectActiveSeats(seats)).toEqual([lead, worker]);
+  expect(selectRoomLiveActivity(seats)).toEqual({
+    active: [lead, worker],
+    waitingForOwner: [lead],
+    waitingOnChildren: [lead],
+    activeSubagentCount: 2,
+  });
+});
+
+it("replaces the lead stream only with its own formal reply, never a milestone or an owner message", () => {
+  const threadId = ThreadId.make("lead");
+  const runId = RunId.make("run:lead");
+  const lead = {
+    role: "lead" as const,
+    threadId,
+    environmentId: ENV_ID,
+    seatId: RoomSeatId.make("lead"),
+    handle: RoomHandle.make("lead"),
+    activeRunId: runId,
+    activeMessageId: MessageId.make("message"),
+  };
+  const message = {
+    id: lead.activeMessageId,
+    threadId,
+    runId,
+    streaming: true,
+    role: "assistant" as const,
+    text: "reply",
+  };
+  const post = makeEntry({
+    seq: 1,
+    sourceEnvironmentId: ENV_ID,
+    sourceThreadId: threadId,
+    sourceRunId: runId,
+    fromSeatId: lead.seatId,
+    fromHandle: lead.handle,
+  });
+  const milestone = {
+    ...post,
+    id: RoomEntryId.make("room-milestone:started:1"),
+    kind: "system" as const,
+  };
+  expect(isRoomMilestone(milestone)).toBe(true);
+  expect(isRoomMilestone({ ...milestone, id: RoomEntryId.make("director-result:1") })).toBe(false);
+  const stream = (entries: ProjectRoomEntry[]) =>
+    selectRoomStreamingReply(lead, ENV_ID, [message], entries);
+  expect(
+    stream([
+      milestone,
+      { ...post, fromHandle: "owner" },
+      { ...post, sourceEnvironmentId: EnvironmentId.make("other") },
+      { ...post, sourceRunId: RunId.make("other") },
+    ]),
+  ).toBe(message);
+  for (const kind of ["turn_summary", "agent_post", "lead_feed"] as const)
+    expect(stream([{ ...post, kind }])).toBeUndefined();
+  expect(
+    selectRoomStreamingReply(lead, ENV_ID, [{ ...message, id: MessageId.make("other") }], []),
+  ).toBeUndefined();
+  expect(
+    selectRoomStreamingReply(lead, ENV_ID, [{ ...message, streaming: false }], []),
+  ).toBeUndefined();
+  expect(
+    selectRoomStreamingReply(lead, EnvironmentId.make("other"), [message], []),
+  ).toBeUndefined();
+});
 
 it("groups local days across midnight and the spring DST transition", () => {
   const items = projectRoomTimeline(
@@ -664,6 +745,14 @@ describe("projectRoomCards", () => {
     const summary = { ...base, seatSummaries: [seatSummary("lead"), seatSummary("member")] };
     expect(cardsFor([summary], [])[0]?.status).toBe("attention");
     expect(cardsFor([summary], [seat("one-lead"), seat("one-member")])[0]?.status).toBe("idle");
+    const child = { ...seatSummary("member"), activeSubagentCount: 1, waitingOnChildren: true };
+    const status = (state: "working" | "waiting_owner") =>
+      cardsFor(
+        [{ ...summary, seatSummaries: [seatSummary("lead"), { ...child, state }] }],
+        [seat("one-lead"), seat("one-member")],
+      )[0]?.status;
+    expect(status("working")).toBe("working");
+    expect(status("waiting_owner")).toBe("attention");
   });
 
   it("filters by machine, project and search", () => {

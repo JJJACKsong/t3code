@@ -1,3 +1,4 @@
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it, vi } from "@effect/vitest";
 import {
@@ -566,6 +567,60 @@ it.effect(
       expect(waited.run?.status).toBe("completed");
     }).pipe(Effect.provide(layer));
   },
+);
+
+it.effect("reports a plan change to the linked follower without settling a normal wait", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const service = yield* ThreadManagementService.ThreadManagementService;
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread:plan-change"), now);
+    const run = makeRun(thread.id, RunId.make("run:plan-change"), now, { status: "running" });
+    yield* sink.write({
+      events: [threadCreatedEvent("thread", thread), runEvent("run", "run.created", run)],
+    });
+    const input = {
+      threadId: thread.id,
+      projectId: thread.projectId,
+      runId: run.id,
+      timeoutMs: 15000,
+      untilDelegatedWorkSettled: true,
+    };
+    const normal = yield* service.waitForThread(input).pipe(Effect.forkChild);
+    const linked = yield* service
+      .waitForThread({ ...input, questionCursor: canonicalJsonDigest([]) })
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust(0);
+    const nodeId = NodeId.make("node:plan");
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("event:step"),
+          type: "plan.updated",
+          threadId: thread.id,
+          runId: run.id,
+          nodeId,
+          driver,
+          occurredAt: now,
+          payload: {
+            id: PlanId.make("plan:1"),
+            threadId: thread.id,
+            runId: run.id,
+            nodeId,
+            status: "active",
+            kind: "todo_list",
+            steps: [{ id: "step", text: "Test", status: "running" }],
+          },
+        },
+      ],
+    });
+    expect(yield* Fiber.join(linked)).toMatchObject({
+      pendingQuestionRequestIds: [],
+      run: { status: "running" },
+    });
+    expect(normal.pollUnsafe()).toBeUndefined();
+    yield* Fiber.interrupt(normal);
+  }).pipe(Effect.provide(makeLayer())),
 );
 
 /** A queued message that Send now moved into the running turn, and named waits on it. */

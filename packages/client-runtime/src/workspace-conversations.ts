@@ -41,8 +41,10 @@ export function roomConversationStanding(card: RoomCard, now: string): Conversat
   return {
     waits: waiting.length > 0,
     waitingSinceMs: since.length > 0 ? Math.min(...since) : null,
-    running: roomCardSeats(card).some((seat) =>
-      seat.thread ? homeThreadRuns(seat.thread) : seat.tone === "working",
+    running: roomCardSeats(card).some(
+      (seat) =>
+        seat.hasActiveChildren ||
+        (seat.thread ? homeThreadRuns(seat.thread) : seat.tone === "working"),
     ),
     unseen: card.unread,
     activityMs: Math.max(0, card.latestActivityMs),

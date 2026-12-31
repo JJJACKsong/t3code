@@ -666,6 +666,7 @@ export interface AppendRoomEntryInput {
   readonly wokenHandles: ReadonlyArray<string>;
   readonly proposedWakeHandles?: ReadonlyArray<string>;
   readonly visibility: RoomVisibility;
+  readonly sourceEnvironmentId?: EnvironmentId | undefined;
   readonly sourceThreadId?: ThreadId | null;
   readonly sourceRunId?: RunId | null;
   readonly runStatus?: RoomRunStatus | null;
@@ -876,7 +877,6 @@ export interface RoomStoreShape {
   /** Idempotent write for `turn_summary` keyed by `(roomId, sourceEnvironmentId, sourceThreadId, sourceRunId)`. Returns `null` if duplicate. */
   readonly appendTurnSummaryOnce: (
     input: Omit<AppendRoomEntryInput, "kind"> & {
-      readonly sourceEnvironmentId?: EnvironmentId | undefined;
       readonly sourceThreadId: ThreadId;
       readonly sourceRunId: RunId;
       readonly runStatus: RoomRunStatus;
@@ -2382,9 +2382,9 @@ export function makeRoomStoreFromDatabase(
             `INSERT INTO project_room_entries (
                 id, room_id, kind, from_seat_id, from_handle, to_handles_json,
                 woken_handles_json, proposed_wake_handles_json, visibility,
-                source_thread_id, source_run_id, run_status, inject_to_delta,
+                source_environment_id, source_thread_id, source_run_id, run_status, inject_to_delta,
                 artifact_refs_json, client_request_id, request_digest, text, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               RETURNING *`,
           )
           .get(
@@ -2397,6 +2397,7 @@ export function makeRoomStoreFromDatabase(
             JSON.stringify(input.wokenHandles),
             JSON.stringify(input.proposedWakeHandles ?? []),
             input.visibility,
+            input.sourceEnvironmentId ?? null,
             input.sourceThreadId ?? null,
             input.sourceRunId ?? null,
             input.runStatus ?? null,
@@ -2426,9 +2427,9 @@ export function makeRoomStoreFromDatabase(
             `INSERT OR IGNORE INTO project_room_entries (
                 id, room_id, kind, from_seat_id, from_handle, to_handles_json,
                 woken_handles_json, proposed_wake_handles_json, visibility,
-                source_thread_id, source_run_id, run_status, inject_to_delta,
+                source_environment_id, source_thread_id, source_run_id, run_status, inject_to_delta,
                 artifact_refs_json, client_request_id, text, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               RETURNING *`,
           )
           .get(
@@ -2441,6 +2442,7 @@ export function makeRoomStoreFromDatabase(
             JSON.stringify(input.wokenHandles),
             JSON.stringify(input.proposedWakeHandles ?? []),
             input.visibility,
+            input.sourceEnvironmentId ?? null,
             input.sourceThreadId ?? null,
             input.sourceRunId ?? null,
             input.runStatus ?? null,
@@ -2625,7 +2627,7 @@ export function makeRoomStoreFromDatabase(
       runSync("countUnreadForSeat", () => {
         const rows = db
           .prepare(
-            "SELECT from_seat_id, from_handle, to_handles_json, visibility FROM project_room_entries WHERE room_id = ? AND seq > ?",
+            "SELECT from_seat_id, from_handle, to_handles_json, visibility FROM project_room_entries WHERE room_id = ? AND seq > ? AND id NOT GLOB 'room-milestone:*'",
           )
           .all(input.roomId, input.seat.lastSeenSeq) as unknown as Array<{
           readonly from_seat_id: string | null;
@@ -2665,6 +2667,8 @@ export function makeRoomStoreFromDatabase(
                  SELECT 1 FROM project_room_entries AS post
                  WHERE post.room_id = e.room_id AND post.source_run_id = e.source_run_id
                    AND post.source_thread_id IS e.source_thread_id
+                   AND (post.source_environment_id IS NULL OR e.source_environment_id IS NULL
+                     OR post.source_environment_id = e.source_environment_id)
                    AND post.kind IN ('agent_post','lead_feed') AND lower(post.from_handle) <> 'owner'
                    AND coalesce(post.from_seat_id, lower(post.from_handle)) =
                        coalesce(e.from_seat_id, lower(e.from_handle))
@@ -2851,7 +2855,7 @@ export function makeRoomStoreFromDatabase(
         const rows = db
           .prepare(
             `SELECT * FROM project_room_entries
-             WHERE room_id = ? AND seq > ? AND seq <= ? AND kind != 'watermark'
+             WHERE room_id = ? AND seq > ? AND seq <= ? AND kind != 'watermark' AND id NOT GLOB 'room-milestone:*'
              ORDER BY seq ASC`,
           )
           .all(input.roomId, input.seat.lastSeenSeq, input.upToSeq) as unknown as EntryRow[];

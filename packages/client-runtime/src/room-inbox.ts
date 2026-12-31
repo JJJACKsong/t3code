@@ -1,7 +1,11 @@
+import { dedupeRoomEntriesBySourceRunId } from "@t3tools/contracts/room";
 import { indexTaskThreads, matchTasksForThread } from "./taskboard/logic.ts";
 import type { TaskboardTask } from "@t3tools/contracts/taskboard";
 import { resolveThreadCurrentPullRequestLink } from "./threadPullRequests.ts";
-import type { OrchestrationV2RuntimeRequest } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2ConversationMessage,
+} from "@t3tools/contracts/orchestrationV2";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 
@@ -43,6 +47,7 @@ import { resolveThreadActivityTimestamp, toSortableTimestamp } from "./state/thr
 import { resolveThreadListRowStatus } from "./state/threadStatus.ts";
 
 export { roomAttachmentLimitExceeded };
+export { isRoomMilestone } from "@t3tools/contracts/room";
 
 export const roomAttachmentLimitMessage = msg(
   "Images up to 10 MB, files up to 50 MB, and 8 attachments per message. For larger files, share the NAS location.",
@@ -182,37 +187,7 @@ export function selectTurnSummaryCards(
     .map(readableRoomEntry);
 }
 
-/**
- * Deduplicates room entries sharing the same `(sourceThreadId, sourceRunId, sender)` so an explicit
- * seat `agent_post` / `lead_feed` wins over that same seat's duplicate auto-projected `turn_summary`.
- * Owner messages are NEVER suppressed and NEVER suppress a seat's reply.
- */
-export function dedupeRoomEntriesBySourceRunId(
-  entries: ReadonlyArray<ProjectRoomEntry>,
-): ProjectRoomEntry[] {
-  const explicitByKey = new Set<string>();
-  for (const entry of entries) {
-    if (
-      entry.sourceRunId !== null &&
-      entry.fromHandle.toLowerCase() !== "owner" &&
-      (entry.kind === "agent_post" || entry.kind === "lead_feed")
-    ) {
-      const senderKey = entry.fromSeatId ?? entry.fromHandle.toLowerCase();
-      explicitByKey.add(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}:${senderKey}`);
-    }
-  }
-  return entries.filter((entry) => {
-    if (
-      entry.kind !== "turn_summary" ||
-      entry.sourceRunId === null ||
-      entry.fromHandle.toLowerCase() === "owner"
-    ) {
-      return true;
-    }
-    const senderKey = entry.fromSeatId ?? entry.fromHandle.toLowerCase();
-    return !explicitByKey.has(`${entry.sourceThreadId ?? ""}:${entry.sourceRunId}:${senderKey}`);
-  });
-}
+export { dedupeRoomEntriesBySourceRunId };
 
 export function countOwnerUnreadSummaries(
   entries: ReadonlyArray<ProjectRoomEntry>,
@@ -737,6 +712,7 @@ export interface RoomCardSeat {
   readonly name: string;
   readonly isLead: boolean;
   readonly tone: RoomSeatTone;
+  readonly hasActiveChildren?: boolean;
   /** Null while this client does not hold the seat's thread, such as on an unconnected machine. */
   readonly thread: EnvironmentThreadShell | null;
   readonly projectTitle: string | null;
@@ -789,8 +765,12 @@ const ROOM_CARD_STATUS_PRIORITY: Readonly<Record<RoomCardStatus, number>> = {
 
 function resolveSeatTone(
   thread: EnvironmentThreadShell | null,
-  state: RoomSeatState | undefined,
+  summary: ProjectRoomSeatSummary | undefined,
 ): RoomSeatTone {
+  const state = summary?.state;
+  const children = !!summary?.activeSubagentCount || summary?.waitingOnChildren;
+  if (children && state === "waiting_owner") return "attention";
+  if (children && !thread) return "working";
   // The shell is live; the server caches a summary's seat states until the room itself changes.
   if (thread === null) return SEAT_TONE_BY_STATE[state ?? "idle"];
   switch (resolveThreadListRowStatus(thread)) {
@@ -801,14 +781,16 @@ function resolveSeatTone(
       return "attention";
     case "failed":
     case "limited":
-      return "failed";
+      return children ? "working" : "failed";
     case "preparing":
+    case "waiting":
     case "working":
       return "working";
     case "ready":
+      if (children) return "working";
       return thread.latestRun?.status === "completed" ? "done" : "idle";
     default:
-      return "idle";
+      return children ? "working" : "idle";
   }
 }
 
@@ -855,7 +837,7 @@ export function projectRoomCards(input: {
       ): RoomCardSeat => {
         const key = `${ref.environmentId}:${ref.threadId}` as const;
         const thread = threadByKey.get(key) ?? null;
-        const tone = resolveSeatTone(thread, seatSummary?.state);
+        const tone = resolveSeatTone(thread, seatSummary);
         toneCounts[tone] += 1;
         const projectKey = thread === null ? null : `${thread.environmentId}:${thread.projectId}`;
         const projectTitle =
@@ -876,6 +858,7 @@ export function projectRoomCards(input: {
           name: seatSummary?.name || seatSummary?.handle || thread?.title || "",
           isLead: ref.environmentId === environmentId && ref.threadId === summary.leadThreadId,
           tone,
+          hasActiveChildren: !!seatSummary?.activeSubagentCount || !!seatSummary?.waitingOnChildren,
           thread,
           projectTitle,
         };
@@ -1236,11 +1219,82 @@ export function prependRoomPage(
   };
 }
 
-/** Seats with a run in progress, the lead first. */
-export function selectRunningSeats(seats: ReadonlyArray<ProjectRoomSeatView>) {
+type LiveSeat = Pick<
+  ProjectRoomSeatView,
+  "state" | "role" | "activeSubagentCount" | "waitingOnChildren" | "environmentStatus"
+>;
+
+export function selectActiveSeats<T extends LiveSeat>(seats: readonly T[]) {
   return seats
-    .filter((seat) => seat.state === "working" || seat.state === "cooking")
+    .filter(
+      (seat) =>
+        seat.environmentStatus !== "offline" &&
+        seat.environmentStatus !== "connecting" &&
+        (seat.state === "working" ||
+          seat.state === "cooking" ||
+          seat.waitingOnChildren ||
+          !!seat.activeSubagentCount),
+    )
     .sort((a, b) => Number(b.role === "lead") - Number(a.role === "lead"));
+}
+
+export const selectRunningSeats = selectActiveSeats;
+
+export function selectRoomLiveActivity<T extends LiveSeat>(seats: readonly T[]) {
+  const active = selectActiveSeats(seats);
+  return {
+    active,
+    waitingForOwner: seats.filter((seat) => seat.state === "waiting_owner"),
+    waitingOnChildren: active.filter((seat) => seat.waitingOnChildren),
+    activeSubagentCount: active.reduce((sum, seat) => sum + (seat.activeSubagentCount ?? 0), 0),
+  };
+}
+
+type LeadMessage = Pick<
+  OrchestrationV2ConversationMessage,
+  "threadId" | "runId" | "role" | "streaming" | "text"
+> &
+  Partial<Pick<OrchestrationV2ConversationMessage, "id">>;
+type LeadSeat = Pick<
+  ProjectRoomSeatView,
+  "seatId" | "role" | "handle" | "environmentId" | "threadId" | "activeRunId" | "activeMessageId"
+>;
+
+/** Only use the lead conversation already available to this viewer. Room and thread updates can arrive in either order. */
+export function selectRoomStreamingReply<T extends LeadMessage>(
+  lead: LeadSeat | undefined,
+  environmentId: EnvironmentId,
+  messages: readonly T[],
+  entries: readonly ProjectRoomEntry[],
+): T | undefined {
+  if (
+    !lead ||
+    lead.role !== "lead" ||
+    lead.environmentId !== environmentId ||
+    lead.activeRunId === null
+  )
+    return;
+  const message = messages.findLast(
+    (m) =>
+      m.role === "assistant" &&
+      m.threadId === lead.threadId &&
+      m.runId !== null &&
+      (!lead.activeRunId || m.runId === lead.activeRunId) &&
+      (!lead.activeMessageId || !m.id || m.id === lead.activeMessageId),
+  );
+  if (!message?.streaming || !message.text.trim()) return;
+  const posted = entries.some(
+    (e) =>
+      (e.kind === "turn_summary" || e.kind === "agent_post" || e.kind === "lead_feed") &&
+      e.fromHandle.toLowerCase() !== "owner" &&
+      (e.fromSeatId
+        ? e.fromSeatId === lead.seatId
+        : e.fromHandle.toLowerCase() === lead.handle.toLowerCase()) &&
+      (!e.sourceEnvironmentId || e.sourceEnvironmentId === environmentId) &&
+      e.sourceThreadId === lead.threadId &&
+      e.sourceRunId === message.runId,
+  );
+  return posted ? undefined : message;
 }
 
 /** A task on the host board names a thread, not an environment. Never guess between peers. */
@@ -1261,10 +1315,7 @@ export function selectRoomWork(
   return visible
     .flatMap((seat) => {
       const matches = byThread.get(seat.threadId) ? matchTasksForThread(doing, seat.threadId) : [];
-      const live =
-        running.has(seat) &&
-        seat.environmentStatus !== "offline" &&
-        seat.environmentStatus !== "connecting";
+      const live = running.has(seat);
       if (!live && matches.length === 0) return [];
       return [{ seat, live, tasks: matches }];
     })

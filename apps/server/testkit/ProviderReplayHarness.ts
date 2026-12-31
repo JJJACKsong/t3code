@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProjectRoomError } from "@t3tools/contracts/room";
 import type { ResponseStreamingMode } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -240,6 +241,7 @@ export function runOrchestratorV2ProviderReplayScenario<
   | Error
   | Migrator.MigrationError
   | PlatformError.PlatformError
+  | ProjectRoomError
   | SqlError.SqlError,
   never
 > {
@@ -272,7 +274,11 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
   | EventSink.EventSinkV2
   | CommandOutputRecorder.CommandOutputRecorder
   | ProviderSessionManager.ProviderSessionManagerV2,
-  Error | Migrator.MigrationError | PlatformError.PlatformError | SqlError.SqlError
+  | Error
+  | Migrator.MigrationError
+  | PlatformError.PlatformError
+  | ProjectRoomError
+  | SqlError.SqlError
 > {
   const layerRegistry = harness.makeProviderAdapterRegistryLayer(
     scenario.transcript,
