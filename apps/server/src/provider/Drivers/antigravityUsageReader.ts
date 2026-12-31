@@ -527,6 +527,7 @@ export type AntigravityDatabaseData = Effect.Success<ReturnType<typeof readDatab
 
 export interface CachedDatabase {
   readonly fingerprint: string;
+  readonly prunedBeforeMs?: number;
   readonly data: AntigravityDatabaseData;
 }
 
@@ -589,11 +590,18 @@ type SerializedCandidate = readonly [
 interface SerializedDatabaseEntry {
   readonly f: string;
   readonly n?: true;
+  readonly since?: number;
   readonly m?: readonly (readonly [number, number | null])[];
   readonly c?: readonly SerializedCandidate[];
 }
 
-export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): string {
+export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): Iterable<string> {
+  // The writer yields between chunks. Snapshot immutable entries before the next scan mutates the map.
+  const entries = [...cache.databases];
+  return encodeDatabases(entries);
+}
+
+function* encodeDatabases(entries: readonly [string, CachedDatabase][]) {
   const strings: string[] = [];
   const indexes = new Map<string, number>();
   const intern = (value: string) => {
@@ -605,43 +613,48 @@ export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): strin
     }
     return index;
   };
-  const databases: Record<string, SerializedDatabaseEntry> = {};
-  for (const [canonical, entry] of cache.databases) {
-    if (entry.data === null) {
-      databases[canonical] = { f: entry.fingerprint, n: true };
-      continue;
-    }
-    const models: Array<readonly [number, number | null]> = [];
-    for (const [id, model] of entry.data.models) {
-      models.push([id, model === null ? null : intern(model)]);
-    }
-    databases[canonical] = {
-      f: entry.fingerprint,
-      m: models,
-      c: entry.data.candidates.map((candidate) => [
-        candidate.record.timestampMs,
-        intern(candidate.record.model),
-        intern(candidate.record.sessionId),
-        candidate.record.totals.uncachedInputTokens,
-        candidate.record.totals.cachedInputTokens,
-        candidate.record.totals.cacheCreationTokens,
-        candidate.record.totals.outputTokens,
-        candidate.record.totals.reasoningTokens,
-        candidate.record.dedupeKey,
+  yield '{"databases":{';
+  let first = true;
+  for (const [canonical, entry] of entries) {
+    if (!entry.data || (!entry.data.candidates.length && !entry.data.models.size)) continue;
+    const m = Array.from(entry.data.models, ([id, model]) => [
+      id,
+      model === null ? null : intern(model),
+    ]);
+    const header = JSON.stringify({ f: entry.fingerprint, since: entry.prunedBeforeMs, m });
+    yield `${first ? "" : ","}${JSON.stringify(canonical)}:${header.slice(0, -1)},"c":[`;
+    first = false;
+    for (const [index, candidate] of entry.data.candidates.entries()) {
+      const { record, keys } = candidate;
+      const row: SerializedCandidate = [
+        record.timestampMs,
+        intern(record.model),
+        intern(record.sessionId),
+        record.totals.uncachedInputTokens,
+        record.totals.cachedInputTokens,
+        record.totals.cacheCreationTokens,
+        record.totals.outputTokens,
+        record.totals.reasoningTokens,
+        record.dedupeKey === keys[0] ? null : record.dedupeKey,
         candidate.modelId,
         candidate.modelQuality,
         candidate.timestampQuality,
-        candidate.keys,
-      ]),
-    };
+        keys,
+      ];
+      yield `${index ? "," : ""}${JSON.stringify(row)}`;
+    }
+    yield "]}";
   }
-  return JSON.stringify({ version: ANTIGRAVITY_CACHE_VERSION, strings, databases });
+  yield `},"version":${ANTIGRAVITY_CACHE_VERSION},"strings":${JSON.stringify(strings)}}`;
 }
 
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
-export function decodeAntigravityUsageCache(document: unknown): Map<string, CachedDatabase> {
+export function decodeAntigravityUsageCache(
+  document: unknown,
+  consume = false,
+): Map<string, CachedDatabase> {
   const databases = new Map<string, CachedDatabase>();
   if (typeof document !== "object" || document === null) return databases;
   const root = document as {
@@ -662,7 +675,10 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
   const stringAt = (index: unknown): string | undefined =>
     typeof index === "number" ? strings[index] : undefined;
 
-  for (const [canonical, raw] of Object.entries(root.databases as Record<string, unknown>)) {
+  const saved = root.databases as Record<string, unknown>;
+  for (const canonical of Object.keys(saved)) {
+    const raw = saved[canonical];
+    if (consume) Reflect.deleteProperty(saved, canonical);
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as Partial<SerializedDatabaseEntry>;
     if (typeof entry.f !== "string") continue;
@@ -745,7 +761,7 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
           },
           reportedCostUsd: null,
           speed: "standard",
-          dedupeKey,
+          dedupeKey: dedupeKey ?? keys[0] ?? null,
         },
         modelId,
         modelQuality,
@@ -754,7 +770,11 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
       });
     }
     if (!valid) continue;
-    databases.set(canonical, { fingerprint: entry.f, data: { candidates, models } });
+    databases.set(canonical, {
+      fingerprint: entry.f,
+      data: { candidates, models },
+      ...(isFiniteNumber(entry.since) ? { prunedBeforeMs: entry.since } : {}),
+    });
   }
   return databases;
 }
@@ -1016,6 +1036,54 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
   };
 });
 
+// A duplicate can supply the winning timestamp, model or token count even when its own
+// timestamp is old. Only prune expired rows whose aliases occur nowhere else.
+function pruneDatabases(cache: AntigravityUsageCache, cutoff: number) {
+  if (cutoff <= 0) return;
+  const expiredKeys = new Map<string, number>();
+  const stale = new Set<string>();
+  for (const [path, { data }] of cache.databases) {
+    if (data === null) continue;
+    if (!data.candidates.length && !data.models.size) {
+      cache.databases.delete(path);
+      cache.dirty = true;
+      continue;
+    }
+    for (const candidate of data.candidates) {
+      if (candidate.record.timestampMs >= cutoff) continue;
+      stale.add(path);
+      for (const key of candidate.keys) expiredKeys.set(key, 0);
+    }
+  }
+  if (expiredKeys.size) {
+    for (const { data } of cache.databases.values()) {
+      for (const candidate of data?.candidates ?? []) {
+        for (const key of candidate.keys) {
+          const count = expiredKeys.get(key);
+          if (count !== undefined) expiredKeys.set(key, count + 1);
+        }
+      }
+    }
+  }
+  for (const path of stale) {
+    const entry = cache.databases.get(path)!;
+    const data = entry.data!;
+    const candidates = data.candidates.filter(
+      ({ record, keys }) =>
+        record.timestampMs >= cutoff || keys.some((key) => (expiredKeys.get(key) ?? 0) > 1),
+    );
+    if (candidates.length === data.candidates.length) continue;
+    if (candidates.length || data.models.size) {
+      cache.databases.set(path, {
+        ...entry,
+        prunedBeforeMs: cutoff,
+        data: { ...data, candidates },
+      });
+    } else cache.databases.delete(path);
+    cache.dirty = true;
+  }
+}
+
 export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* (
   conversationsDirectories: string | readonly string[],
   sinceMs: number,
@@ -1180,7 +1248,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     }
     const cached = cache?.databases.get(item.canonical);
     let data: AntigravityDatabaseData;
-    if (cached?.fingerprint === item.fingerprint) {
+    if (cached?.fingerprint === item.fingerprint && (cached.prunedBeforeMs ?? 0) <= sinceMs) {
       data = cached.data;
     } else {
       allCacheHit = false;
@@ -1200,9 +1268,10 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
         continue;
       }
       data = read.value;
+      if (data && !data.candidates.length && !data.models.size) data = null;
       if (cache !== undefined) {
         cache.databases.set(item.canonical, { fingerprint: item.fingerprint, data });
-        cache.dirty = true;
+        if (data !== null || cached?.data != null) cache.dirty = true;
       }
     }
     if (signatureParts !== undefined) {
@@ -1237,6 +1306,8 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
           .map((item) => `${item.root}\0${item.canonical}\0${item.fingerprint}`)
           .join("\u0002")}\u0003${retainedSignature}`;
 
+  // Keep the exact result for this request, including a wider read of live databases.
+  if (cache) pruneDatabases(cache, retentionCutoffMs);
   const provisional = cache?.provisional;
   if (cache !== undefined) cache.provisional = undefined;
 

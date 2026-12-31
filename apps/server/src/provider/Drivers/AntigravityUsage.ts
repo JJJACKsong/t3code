@@ -23,6 +23,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { makeIdleCacheLease } from "../../usage/idleCache.ts";
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
@@ -60,20 +61,30 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
-  const cache = makeAntigravityUsageCache();
+  let cache = makeAntigravityUsageCache();
   const cachePath = path.join(host.paths.stateDir, ANTIGRAVITY_CACHE_FILE_NAME);
   const scanLock = yield* Semaphore.make(1);
   const persistLock = yield* Semaphore.make(1);
 
-  const ensureLoaded = yield* Effect.cached(
-    fileSystem.readFileString(cachePath).pipe(
-      Effect.flatMap((raw) => decodeCacheFile(raw)),
-      Effect.catchCause(() => Effect.succeed(null)),
-      Effect.map((document) => {
-        for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
-          cache.databases.set(canonical, entry);
-        }
-      }),
+  let loaded = false;
+  const withCache = yield* makeIdleCacheLease(persistLock, () => {
+    if (cache.dirty) return;
+    cache = makeAntigravityUsageCache();
+    loaded = false;
+  });
+  const loadLock = yield* Semaphore.make(1);
+  const ensureLoaded = loadLock.withPermit(
+    Effect.suspend(() =>
+      loaded
+        ? Effect.void
+        : fileSystem.readFileString(cachePath).pipe(
+            Effect.flatMap((raw) => decodeCacheFile(raw)),
+            Effect.catchCause(() => Effect.succeed(null)),
+            Effect.map((document) => {
+              cache = { ...cache, databases: decodeAntigravityUsageCache(document, true) };
+              loaded = true;
+            }),
+          ),
     ),
   );
 
@@ -309,7 +320,7 @@ const make = Effect.gen(function* () {
         return buildScanned(dirs, result, false);
       }),
     );
-  });
+  }, withCache);
 
   return AntigravityUsage.of({ scan, awaitPersisted });
 });

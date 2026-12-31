@@ -101,7 +101,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -523,6 +523,34 @@ export interface RoomServiceShape {
 export class RoomService extends Context.Service<RoomService, RoomServiceShape>()(
   "t3/room/RoomService",
 ) {}
+
+// Each subscriber drains independently. Remove the id before rebuilding its snapshot so a
+// change during the read queues a trailing refresh.
+export const makeRoomUpdates = () => {
+  const listeners = new Set<(roomId: RoomId) => void>();
+  const subscribe = Effect.gen(function* () {
+    const queue = yield* Queue.unbounded<RoomId>();
+    const pending = new Set<RoomId>();
+    const enqueue = (roomId: RoomId) => {
+      if (pending.has(roomId)) return;
+      pending.add(roomId);
+      Queue.offerUnsafe(queue, roomId);
+    };
+    yield* Effect.acquireRelease(
+      Effect.sync(() => listeners.add(enqueue)),
+      () => Effect.sync(() => listeners.delete(enqueue)),
+    );
+    return Stream.fromEffectRepeat(
+      Queue.take(queue).pipe(Effect.tap((id) => Effect.sync(() => pending.delete(id)))),
+    );
+  });
+  return {
+    subscribe,
+    publish: (roomId: RoomId) => {
+      for (const enqueue of listeners) enqueue(roomId);
+    },
+  };
+};
 
 export const layer: Layer.Layer<
   RoomService,
@@ -2045,7 +2073,7 @@ export const layer: Layer.Layer<
       return { label: resolved.value.link.label, status: "online" };
     });
 
-    const updatesPubSub = yield* PubSub.unbounded<RoomId>();
+    const updates = makeRoomUpdates();
     const lastNotifyByRoom = new Map<RoomId, number>();
     const flushTimersByRoom = new Map<RoomId, Fiber.Fiber<void, never>>();
     let observerFiber: Fiber.Fiber<void, never> | null = null;
@@ -2086,7 +2114,7 @@ export const layer: Layer.Layer<
       const nowMs = yield* Clock.currentTimeMillis;
       lastNotifyByRoom.set(roomId, nowMs);
       yield* cancelFlushTimer(roomId);
-      yield* PubSub.publish(updatesPubSub, roomId).pipe(Effect.asVoid);
+      updates.publish(roomId);
     });
 
     // Throttles noisy progress events while guaranteeing a trailing flush for the final state.
@@ -5744,7 +5772,7 @@ export const layer: Layer.Layer<
       Stream.unwrap(
         Effect.gen(function* () {
           // Subscribe BEFORE reading initial snapshot so zero events are missed in the gap.
-          const subscription = yield* PubSub.subscribe(updatesPubSub);
+          const subscription = yield* updates.subscribe;
           const initialList = yield* listRooms({});
           const initialTarget = yield* resolveTargetRoomForSubscribe(input);
           const initialDetail =
@@ -5761,7 +5789,7 @@ export const layer: Layer.Layer<
             archivedRoom: initialTarget.archivedRoom,
           };
 
-          const liveStream = Stream.fromSubscription(subscription).pipe(
+          const liveStream = subscription.pipe(
             Stream.filterEffect((updatedRoomId) =>
               Effect.gen(function* () {
                 if (input.roomId !== undefined) {

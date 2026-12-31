@@ -1,3 +1,4 @@
+import { makeWeightedCache } from "../weightedCache.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   type PlanId,
@@ -3460,11 +3461,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly visible: ReadonlyArray<TimelineIndexRow>;
     };
     // Least recently used first; a few cover clients scrolling side by side without pinning every thread.
-    const TIMELINE_INDEX_CACHE_LIMIT = 8;
-    const timelineIndexes = new Map<
-      string,
-      { readonly version: string; readonly index: TimelineIndex }
-    >();
+    const timelineIndexes = makeWeightedCache<{
+      readonly version: string;
+      readonly index: TimelineIndex;
+    }>(8, 32_768);
 
     // A read must see every preceding event, including any writes still queued for this worker.
     const readProjectionRow = Effect.fnUntraced(function* <Row extends PayloadRow>(
@@ -3502,9 +3502,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.fnUntraced(
         function* (event, pending, ordinal, encoded) {
           const writes = pending ?? [];
-          for (const [key, cached] of timelineIndexes) {
-            if (cached.index.threadIds.includes(event.threadId)) timelineIndexes.delete(key);
-          }
+          timelineIndexes.removeWhere(({ index }) => index.threadIds.includes(event.threadId));
           const batch = yield* ProviderBatchProjectionState;
           // These rewrite the thread row from what they read, so a deferred bump must land first.
           const rewrittenThreadId = event.type.startsWith("thread.")
@@ -7200,6 +7198,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 `);
           }
           if (extraRunIdsForUserMessage.size > 0) {
+            // Keep SQLite on the run id seek instead of scanning the thread once per queued run.
             branches.push(sql`
                   SELECT message.payload_json, message.created_at, message.message_id
                   FROM json_each(${encodeIdList([...extraRunIdsForUserMessage])}) AS extra_run
@@ -7207,7 +7206,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ON run.run_id = extra_run.value
                   CROSS JOIN orchestration_v2_projection_messages AS message
                     ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
-                  WHERE run.thread_id = ${threadId}
+                  WHERE +run.thread_id = ${threadId}
                     AND message.thread_id = ${threadId}
                 `);
           }
@@ -8275,7 +8274,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // decoded by their exact JSON, so only new or changed rows decode; bounded to cap memory.
     // Each read refreshes only its first 1024 rows, so a longer thread cannot evict its own hits.
     const reuseTurnStartRows = <A, E>(decode: (json: string) => Effect.Effect<A, E>) => {
-      const cached = new Map<string, A>();
+      // Three independent 2 MiB budgets. Charge UTF-16 text once for the key and once
+      // for decoded data, without serializing a second copy to measure it.
+      const maxBytes = 2 * 1024 * 1024;
+      const cached = makeWeightedCache<A>(1024, maxBytes);
       const read = (json: string): Effect.Effect<A, E> => {
         const decoded = cached.get(json);
         return decoded === undefined ? decode(json) : Effect.succeed(decoded);
@@ -8286,14 +8288,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         bounded && rows.length <= 8
           ? decodeRows(decode, threadId)(rows)
           : Effect.map(decodeRows(read, threadId)(rows), (values) => {
-              for (const [index, row] of rows.slice(0, 1024).entries()) {
-                if (row.payload_json.length > 2048) continue;
-                cached.delete(row.payload_json);
-                cached.set(row.payload_json, values[index]!);
-              }
-              for (const json of cached.keys()) {
-                if (cached.size <= 1024) break;
-                cached.delete(json);
+              let remaining = maxBytes;
+              for (let i = 0; i < Math.min(1024, rows.length); i++) {
+                const json = rows[i]!.payload_json;
+                if (json.length > 2048) continue;
+                const weight = json.length * 4;
+                if (weight > remaining) break;
+                remaining -= weight;
+                cached.set(json, values[i]!, weight);
               }
               return values;
             });
@@ -11074,11 +11076,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           index === cached?.index
             ? cached.version
             : yield* timelineVersion(threadId, index.threadIds);
-        timelineIndexes.delete(key);
-        timelineIndexes.set(key, { version, index });
-        const oldest = timelineIndexes.keys().next();
-        if (timelineIndexes.size > TIMELINE_INDEX_CACHE_LIMIT && oldest.done !== true)
-          timelineIndexes.delete(oldest.value);
+        if (index !== cached?.index) {
+          const rows =
+            index.local.length +
+            index.visible.length +
+            index.records.runs.length +
+            index.records.attempts.length +
+            index.threadIds.length;
+          timelineIndexes.set(key, { version, index }, rows);
+        }
         return index;
       },
     );
@@ -13930,10 +13936,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // The minute sweeps reread mostly unchanged rows; reuse a thread's decode while its payload digest matches.
     const textEncoder = new TextEncoder();
-    const decodedPullRequestThreads = new Map<
-      string,
-      { readonly digest: string; readonly thread: ProjectionThreadPullRequests }
-    >();
+    const decodedPullRequestThreads = makeWeightedCache<{
+      readonly digest: string;
+      readonly thread: ProjectionThreadPullRequests;
+    }>(2048, 4 * 1024 * 1024);
     const pullRequestSweepIds = {
       active: new Set<string>(),
       includeArchived: new Set<string>(),
@@ -13974,7 +13980,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 })),
                 Effect.tap((thread) =>
                   Effect.sync(() =>
-                    decodedPullRequestThreads.set(row.thread_id, { digest, thread }),
+                    decodedPullRequestThreads.set(
+                      row.thread_id,
+                      { digest, thread },
+                      row.payload_json.length * 2,
+                    ),
                   ),
                 ),
               );
@@ -13988,14 +13998,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (threadId === undefined) {
             pullRequestSweepIds[options?.includeArchived === true ? "includeArchived" : "active"] =
               new Set(rows.map((row) => row.thread_id));
-            for (const id of decodedPullRequestThreads.keys()) {
-              if (
-                !pullRequestSweepIds.active.has(id) &&
-                !pullRequestSweepIds.includeArchived.has(id)
-              ) {
-                decodedPullRequestThreads.delete(id);
-              }
-            }
+            decodedPullRequestThreads.removeWhere(
+              (_, id) =>
+                !pullRequestSweepIds.active.has(id) && !pullRequestSweepIds.includeArchived.has(id),
+            );
           }
           return threads;
         },

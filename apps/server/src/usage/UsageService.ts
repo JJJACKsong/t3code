@@ -52,6 +52,7 @@ import type {
   TranscriptUsageFormat,
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
+import { makeIdleCacheLease } from "./idleCache.ts";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   canonicalModelFilter,
@@ -171,7 +172,6 @@ const ScanCacheJson = Schema.fromJsonString(Schema.Unknown);
 const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
 
 function decodeSnapshot(document: unknown) {
-  const files = decodeScanCache(document, transcriptFormats);
   const saved = document as {
     readonly baseId?: unknown;
     readonly files?: unknown;
@@ -179,12 +179,14 @@ function decodeSnapshot(document: unknown) {
   } | null;
   const paths =
     typeof saved?.files === "object" && saved.files !== null ? Object.keys(saved.files) : undefined;
+  const files = decodeScanCache(document, transcriptFormats, paths);
   return {
     files,
     paths: paths ?? [],
     order: saved?.order,
     id: typeof saved?.baseId === "string" ? saved.baseId : undefined,
     complete: paths?.length === files.size,
+    sources: decodeCachedSources(document),
   };
 }
 
@@ -296,6 +298,43 @@ function getFileMeta(entry: CachedFile): FileMeta {
   };
   fileMetaCache.set(entry, meta);
   return meta;
+}
+
+// Only prune a confirmed deletion. A live file must still answer a wider window, and
+// another transcript can rely on an older copy for deduplication and pricing.
+function pruneDeletedFile(
+  entry: CachedFile,
+  cutoff: number,
+  keyCounts: ReadonlyMap<string, number>,
+): CachedFile | undefined {
+  const meta = getFileMeta(entry);
+  if (
+    meta.hasInternalDuplicateKey ||
+    (meta.minTimestampMs >= cutoff && !entry.malformedRecords.some((time) => time < cutoff))
+  )
+    return entry;
+  const keep = (row: UsageRecord) =>
+    row.timestampMs >= cutoff ||
+    (row.dedupeKey !== null && (keyCounts.get(row.dedupeKey) ?? 0) > 1);
+  const records = entry.records.filter(keep);
+  const tailRecords = entry.tailRecords.filter(keep);
+  const malformedRecords = entry.malformedRecords.filter((time) => time >= cutoff);
+  if (
+    records.length === entry.records.length &&
+    tailRecords.length === entry.tailRecords.length &&
+    malformedRecords.length === entry.malformedRecords.length
+  )
+    return entry;
+  if (!records.length && !tailRecords.length && !malformedRecords.length) return undefined;
+  // A restored transcript must reparse from the beginning.
+  return {
+    ...entry,
+    records,
+    tailRecords,
+    malformedRecords,
+    size: -1,
+    position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+  };
 }
 
 // Only shared sessions need cross-file dedupe; per-file occurrence counts make other keys unique.
@@ -980,18 +1019,22 @@ export const make = Effect.gen(function* () {
   let scanCacheLoaded = false;
   const unmergedLegacyPaths = new Set<string>();
   // Share first loads so concurrent readers cannot scan against a still-empty cache.
-  const ensureScanCacheLoaded = yield* Effect.cached(
+  const loadLock = yield* Semaphore.make(1);
+  const ensureScanCacheLoaded = loadLock.withPermit(
     Effect.gen(function* () {
+      if (scanCacheLoaded) return;
       const readDocument = (filePath: string) =>
         fileSystem.readFileString(filePath).pipe(
           Effect.flatMap((raw) => decodeScanCacheFile(raw)),
+          // Drop the raw JSON tree before reading the overlay or the next legacy snapshot.
+          Effect.map((document) => (document === null ? null : decodeSnapshot(document))),
           Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
           Effect.catchCause(() => Effect.succeed("unreadable" as const)),
         );
       const saved = yield* readDocument(scanCachePath);
       let document = saved === "unreadable" ? null : saved;
       const current = document !== null;
-      const snapshot = decodeSnapshot(document);
+      const snapshot = document ?? decodeSnapshot(null);
       let decoded = snapshot.files;
       let complete = snapshot.complete;
       if (snapshot.id !== undefined) {
@@ -999,11 +1042,10 @@ export const make = Effect.gen(function* () {
         if (complete) base = loaded;
         const changes = yield* readDocument(changesPath);
         if (changes !== null && changes !== "unreadable") {
-          const patch = decodeSnapshot(changes);
-          if (patch.id === snapshot.id) {
-            for (const [path, entry] of patch.files) decoded.set(path, entry);
-            const restored = loaded.restoreOrder(decoded, patch);
-            complete = complete && patch.complete && restored !== undefined;
+          if (changes.id === snapshot.id) {
+            for (const [path, entry] of changes.files) decoded.set(path, entry);
+            const restored = loaded.restoreOrder(decoded, changes);
+            complete = complete && changes.complete && restored !== undefined;
             decoded = restored ?? decoded;
             document = changes;
           }
@@ -1025,7 +1067,7 @@ export const make = Effect.gen(function* () {
           unmergedLegacyPaths.add(legacyPath);
           continue;
         }
-        const legacy = decodeSnapshot(legacyDocument);
+        const legacy = legacyDocument;
         for (const [path, entry] of legacy.files) {
           if (decoded.has(path)) continue;
           decoded.set(path, entry);
@@ -1036,9 +1078,8 @@ export const make = Effect.gen(function* () {
         if (changes === "unreadable") {
           unmergedLegacyPaths.add(legacyPath);
         } else if (changes !== null) {
-          const patch = decodeSnapshot(changes);
-          if (patch.id === legacy.id) {
-            for (const [path, entry] of patch.files) {
+          if (changes.id === legacy.id) {
+            for (const [path, entry] of changes.files) {
               // An entry scanned again since the legacy snapshot is newer than the changes file.
               const loaded = decoded.get(path);
               if (loaded === undefined || loaded.mtimeMs === legacy.files.get(path)?.mtimeMs) {
@@ -1057,7 +1098,7 @@ export const make = Effect.gen(function* () {
       for (const [path, entry] of decoded) setFileCache(path, entry);
       if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
       scanCacheLoaded = true;
-      const sources = decodeCachedSources(document);
+      const sources = document?.sources ?? Option.none();
       if (Option.isSome(sources)) {
         for (const [key, source] of Object.entries(sources.value.sources))
           sourceCache.set(key, source);
@@ -1218,6 +1259,19 @@ export const make = Effect.gen(function* () {
 
   // Serialize writes so concurrently finished window scans cannot overwrite newer snapshots.
   const persistLock = yield* Semaphore.make(1);
+
+  const withCache = yield* makeIdleCacheLease(persistLock, () => {
+    if (!scanCacheLoaded || cacheDirty || persistedFileCacheVersion !== fileCacheVersion) return;
+    fileCache.clear();
+    dedupeKeyCounts.clear();
+    coldReads.clear();
+    base = undefined;
+    coveredSince.clear();
+    sourceCache.clear();
+    lastFullScans.clear();
+    lastScanReaderFreshAtMs = 0;
+    scanCacheLoaded = false;
+  });
 
   // The saved cache supersedes older versions. Temp folders an aborted write left behind are
   // removed once idle for an hour, so a write in progress from another server survives.
@@ -1938,9 +1992,9 @@ export const make = Effect.gen(function* () {
             return source;
           });
           if (markedRefreshing) {
-            yield* Effect.all([ensureScanCacheLoaded, loadSavedRates], { concurrency: 2 }).pipe(
-              Effect.forkIn(serviceScope),
-            );
+            yield* Effect.all([withCache(ensureScanCacheLoaded), loadSavedRates], {
+              concurrency: 2,
+            }).pipe(Effect.forkIn(serviceScope));
             const finishedAtMs = yield* Clock.currentTimeMillis;
             // readAt stays the scan time: clients let the newest read win when two servers share a directory.
             return {
@@ -2082,6 +2136,7 @@ export const make = Effect.gen(function* () {
       readonly preFiltered: boolean;
     }
 
+    const deletedFiles = new Set<CachedFile>();
     const filesByDir: DirFileEntry[][] = scannedDirs.map(
       ({ provider, dir, transcriptDirs, files }) => {
         const retainedFiles: ScannedFile[] = [...(files ?? [])];
@@ -2147,8 +2202,10 @@ export const make = Effect.gen(function* () {
     );
     // Usage two transcripts share counts in the first one, so saved files take the order an exact
     // scan reads them in: walked files in walk order, then the directory's deleted files.
-    for (const { provider, dir, transcriptDirs, walked } of fromMemory ? [] : scannedDirs) {
-      if (walked === undefined) continue;
+    for (const { provider, dir, transcriptDirs, walked, files, status } of fromMemory
+      ? []
+      : scannedDirs) {
+      if (walked === undefined && (files !== null || !transcriptFormats.has(provider))) continue;
       const within = withinDirs(transcriptDirs ?? [dir]);
       const saved = [...fileCache.keys()];
       const members = new Set(
@@ -2156,12 +2213,14 @@ export const make = Effect.gen(function* () {
           (filePath) => fileCache.get(filePath)!.provider === provider && within(filePath),
         ),
       );
-      if (members.size < 2) continue;
+      if (!members.size) continue;
       const listed = new Set(walked);
-      const target = [
-        ...walked.filter((filePath) => members.has(filePath)),
-        ...saved.filter((filePath) => members.has(filePath) && !listed.has(filePath)),
-      ];
+      const missing = [...members].filter((path) => !listed.has(path));
+      if (retentionCutoffMs > 0 && (status === undefined || status === "ok")) {
+        for (const path of missing) deletedFiles.add(fileCache.get(path)!);
+      }
+      if (members.size < 2 || walked === undefined) continue;
+      const target = [...walked.filter((filePath) => members.has(filePath)), ...missing];
       let next = 0;
       const ordered = saved.map((filePath) => (members.has(filePath) ? target[next++]! : filePath));
       if (ordered.every((filePath, index) => filePath === saved[index])) continue;
@@ -2520,10 +2579,17 @@ export const make = Effect.gen(function* () {
           if (settings.usageHistoryRetentionDays === currentSettings.usageHistoryRetentionDays) {
             let pruned = 0;
             for (const [filePath, entry] of fileCache) {
-              if (entry.mtimeMs < retentionCutoffMs && deleteFileCache(filePath)) {
-                pruned += 1;
-                scanFileCacheVersion += 1;
+              if (entry.mtimeMs < retentionCutoffMs) {
+                if (!deleteFileCache(filePath)) continue;
+              } else {
+                if (!deletedFiles.has(entry)) continue;
+                const kept = pruneDeletedFile(entry, retentionCutoffMs, dedupeKeyCounts);
+                if (kept === entry) continue;
+                if (kept) setFileCache(filePath, kept);
+                else deleteFileCache(filePath);
               }
+              pruned += 1;
+              scanFileCacheVersion += 1;
             }
             if (pruned > 0) {
               cacheDirty = true;
@@ -2661,6 +2727,7 @@ export const make = Effect.gen(function* () {
         // Detach so caller departure cannot cancel shared scans; finished scans warm the cache.
         // Register writes before releasing waiters, but start writing after delivering their summary.
         yield* readWindow(input, settings, provisional).pipe(
+          withCache,
           Effect.onExit((exit) =>
             Effect.sync(() => inflightScans.delete(key)).pipe(
               Effect.andThen(Exit.isSuccess(exit) ? schedulePersist : Effect.void),

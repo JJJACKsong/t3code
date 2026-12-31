@@ -266,6 +266,7 @@ function isRecordArray(value: unknown): value is readonly unknown[] {
 export function decodeScanCache(
   document: unknown,
   formats: ReadonlyMap<UsageProviderKind, TranscriptUsageFormat<unknown>>,
+  consumePaths?: readonly string[],
 ): ScanCache {
   const cache: ScanCache = new Map();
   const isValidState = makeStateValidators(formats);
@@ -406,7 +407,10 @@ export function decodeScanCache(
     return records;
   };
 
-  for (const [path, raw] of Object.entries(root.files)) {
+  // Only a private, freshly parsed snapshot may release raw entries as it decodes.
+  for (const path of consumePaths ?? Object.keys(root.files)) {
+    const raw = root.files[path];
+    if (consumePaths) Reflect.deleteProperty(root.files, path);
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as Partial<SerializedFile>;
     if (typeof entry.s !== "number" || typeof entry.m !== "number") continue;

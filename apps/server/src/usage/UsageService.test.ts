@@ -1647,6 +1647,19 @@ describe("UsageService", () => {
             .reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
           7,
         );
+        yield* service.awaitPersisted;
+        yield* Effect.promise(() => NodeFSP.rm(NodePath.join(conversations, "profile.db")));
+        yield* TestClock.adjust("2 minutes");
+        assert.deepStrictEqual((yield* service.readSummary(WINDOW)).buckets, summary.buckets);
+        const cachePath = NodePath.join(stateDir, "usage-antigravity-cache-v1.json");
+        yield* service.awaitPersisted;
+        yield* Effect.promise(() => NodeFSP.rename(cachePath, cachePath + ".offline"));
+        yield* TestClock.adjust("119 seconds");
+        assert.deepStrictEqual((yield* service.readSummary(WINDOW)).buckets, summary.buckets);
+        yield* TestClock.adjust("2 minutes");
+        assert.isFalse(
+          (yield* service.readSummary(WINDOW)).buckets.some((b) => b.provider === "antigravity"),
+        );
       }).pipe(
         Effect.provide(
           layerService({ prefix, home, settings: withDefaultInstances(settings, "antigravity") }),
@@ -2669,6 +2682,32 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect(
+    "prunes only expired detail of a deleted mixed-age file and reparses a restored copy",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+        const text =
+          claudeLine(1, 7).replace("2026-08-01T10:00:00Z", "2025-08-01T10:00:00Z") +
+          claudeLine(2, 5);
+        const wide = { ...WINDOW, sinceDay: UsageDay.make("2025-01-01") };
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, text));
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          assert.equal(totalOutputTokens(yield* service.readSummary(wide)), 12);
+          const recent = yield* service.readSummary(WINDOW);
+          yield* Effect.promise(() => NodeFSP.rm(transcript));
+          assert.deepStrictEqual((yield* service.readSummary(WINDOW)).buckets, recent.buckets);
+          yield* service.awaitPersisted;
+          yield* TestClock.adjust("2 minutes");
+          assert.equal(totalOutputTokens(yield* service.readSummary(wide)), 5);
+          yield* Effect.promise(() => NodeFSP.writeFile(transcript, text));
+          assert.equal(totalOutputTokens(yield* service.readSummary(wide)), 12);
+        }).pipe(Effect.provide(layerService({ prefix: "usage-mixed-age", home, settings })));
+      }),
+  );
+
   it.effect.each([
     { label: "the default 92 days", retention: undefined, expected: 1 },
     { label: "unlimited", retention: "unlimited" as const, expected: 15 },
@@ -2963,8 +3002,20 @@ describe("UsageService", () => {
         }
         yield* Effect.forEach(paths, (file) => Effect.promise(() => NodeFSP.rm(file)));
         const restored = yield* UsageService.make;
+        const saved = yield* restored.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(saved), 20);
+        yield* restored.awaitPersisted;
+        yield* TestClock.adjust("2 minutes");
+        const reloaded = yield* restored.readSummary(WINDOW);
+        assert.deepStrictEqual(reloaded.buckets, saved.buckets);
+        assert.deepStrictEqual(reloaded.sources, saved.sources);
+        yield* restored.awaitPersisted;
+        yield* Effect.promise(() => NodeFSP.rename(cachePath + ".changes", cachePath + ".offline"));
+        yield* TestClock.adjust("119 seconds");
         assert.strictEqual(totalOutputTokens(yield* restored.readSummary(WINDOW)), 20);
         yield* restored.awaitPersisted;
+        yield* TestClock.adjust("2 minutes");
+        assert.strictEqual(totalOutputTokens(yield* restored.readSummary(WINDOW)), 16);
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-incremental", home, settings })),

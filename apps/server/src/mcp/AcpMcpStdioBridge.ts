@@ -354,8 +354,7 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
     );
 
     // Order only session establishment; SSE responses must bypass it to avoid deadlock. Calls remain concurrent after initialization.
-    let sessionBarrier: Effect.Effect<void> = Effect.void;
-    let sessionBarrierPending = false;
+    let sessionBarrier: Effect.Effect<void> | undefined;
 
     const launch = Effect.fn("AcpMcpStdioBridge.launch")(function* (
       task: Effect.Effect<void>,
@@ -364,16 +363,10 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
       const fiber = yield* Effect.forkChild(task);
       running.add(fiber);
       if (sessionlessId !== undefined) sessionless.set(sessionlessId, fiber);
-      yield* Effect.forkChild(
-        Fiber.await(fiber).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              running.delete(fiber);
-              if (sessionless.get(sessionlessId) === fiber) sessionless.delete(sessionlessId);
-            }),
-          ),
-        ),
-      );
+      fiber.addObserver(() => {
+        running.delete(fiber);
+        if (sessionless.get(sessionlessId) === fiber) sessionless.delete(sessionlessId);
+      });
     });
 
     const dispatch = Effect.fn("AcpMcpStdioBridge.dispatch")(function* (
@@ -393,22 +386,15 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
         return yield* launch(forward(line, envelope));
       }
       if (isSessionHandshake) {
-        const prior = sessionBarrier;
+        const prior = sessionBarrier ?? Effect.void;
         const fiber = yield* Effect.forkChild(prior.pipe(Effect.andThen(forward(line, envelope))));
         running.add(fiber);
         const barrier = Fiber.await(fiber).pipe(Effect.asVoid);
         sessionBarrier = barrier;
-        sessionBarrierPending = true;
-        yield* Effect.forkChild(
-          Fiber.await(fiber).pipe(
-            Effect.andThen(
-              Effect.sync(() => {
-                running.delete(fiber);
-                if (sessionBarrier === barrier) sessionBarrierPending = false;
-              }),
-            ),
-          ),
-        );
+        fiber.addObserver(() => {
+          running.delete(fiber);
+          if (sessionBarrier === barrier) sessionBarrier = undefined;
+        });
         return;
       }
       if (envelope.method === "notifications/cancelled") {
@@ -420,7 +406,7 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
         );
         if (cancelled !== undefined) return yield* Fiber.interrupt(cancelled);
       }
-      const task = sessionBarrierPending
+      const task = sessionBarrier
         ? sessionBarrier.pipe(Effect.andThen(forward(line, envelope)))
         : forward(line, envelope);
       return yield* launch(

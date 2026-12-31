@@ -1,3 +1,4 @@
+import { makeWeightedCache } from "../weightedCache.ts";
 import * as NodeSqlite from "node:sqlite";
 
 import { assert, it, vi } from "@effect/vitest";
@@ -15317,4 +15318,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepStrictEqual(yield* countFts, [0, 0]);
       }),
   );
+});
+
+it("bounds retained projections by weight and count across reads, invalidations and replacements", () => {
+  const cache = makeWeightedCache<number>(3, 10);
+  cache.set("a", 1, 4);
+  cache.set("b", 2, 4);
+  assert.equal(cache.get("a"), 1);
+  cache.set("c", 3, 5);
+  assert.isUndefined(cache.get("b"));
+  cache.set("a", 4, 6);
+  assert.isUndefined(cache.get("c"));
+  cache.set("huge", 5, 11);
+  assert.isUndefined(cache.get("huge"));
+  assert.equal(cache.get("a"), 4);
+  cache.removeWhere((value) => value === 4);
+  cache.set("d", 6, 7);
+  for (const key of ["e", "f", "g"]) cache.set(key, 7, 1);
+  assert.isUndefined(cache.get("d"));
+  for (const key of ["e", "f", "g"]) assert.equal(cache.get(key), 7);
 });

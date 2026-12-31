@@ -28,6 +28,7 @@ import {
   ROOM_HANDOFF_CAPSULE_MAX_CHARS,
   ROOM_HANDOFF_CARD_MAX_CHARS,
   RoomHandle,
+  RoomId,
   type ProjectRoomEntry,
   type RoomSeatId,
 } from "@t3tools/contracts/room";
@@ -5386,4 +5387,20 @@ it.effect(
       );
       expect(resolved._tag === "Some" && resolved.value.hasRoom).toBe(true);
     }),
+);
+
+it.effect("coalesces pending room refreshes independently in first-seen order", () =>
+  Effect.gen(function* () {
+    const updates = RoomService.makeRoomUpdates();
+    const fast = yield* updates.subscribe;
+    const slow = yield* updates.subscribe;
+    const a = RoomId.make("room-a");
+    const b = RoomId.make("room-b");
+    for (let i = 0; i < 5000; i++) updates.publish(a);
+    updates.publish(b);
+    expect(yield* fast.pipe(Stream.take(1), Stream.runCollect)).toEqual([a]);
+    updates.publish(a);
+    expect(yield* fast.pipe(Stream.take(2), Stream.runCollect)).toEqual([b, a]);
+    expect(yield* slow.pipe(Stream.take(2), Stream.runCollect)).toEqual([a, b]);
+  }),
 );
