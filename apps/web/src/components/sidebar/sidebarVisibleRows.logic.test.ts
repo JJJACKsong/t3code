@@ -50,6 +50,8 @@ const seat = (id: string, kind: "waiting" | "idle" = "idle"): SidebarRoomSeat =>
   seatId: null,
   name: id,
   state: kind === "waiting" ? { kind, request: "approval" } : { kind },
+  waitingOnChildren: false,
+  activeSubagentCount: 0,
   contextPercent: null,
 });
 const room = (
@@ -63,6 +65,8 @@ const room = (
   title: id,
   standing,
   paused: false,
+  activeSubagentCount: 0,
+  waitingOnChildrenCount: 0,
   unreadCount: 0,
   activityMs: 0,
   lead: seat(`${id}-lead`),

@@ -1238,8 +1238,6 @@ export function selectActiveSeats<T extends LiveSeat>(seats: readonly T[]) {
     .sort((a, b) => Number(b.role === "lead") - Number(a.role === "lead"));
 }
 
-export const selectRunningSeats = selectActiveSeats;
-
 export function selectRoomLiveActivity<T extends LiveSeat>(seats: readonly T[]) {
   const active = selectActiveSeats(seats);
   return {
@@ -1310,7 +1308,7 @@ export function selectRoomWork(
     (s) => s.threadId === viewer.threadId && s.environmentId === viewer.environmentId,
   );
   const visible = member?.role === "seat" ? [member] : seats;
-  const running = new Set(selectRunningSeats(visible));
+  const running = new Set(selectActiveSeats(visible));
   const doing = tasks.filter((task) => task.status === "doing");
   return visible
     .flatMap((seat) => {
