@@ -62,6 +62,7 @@ export function ReadAloudMarkdownText(
   );
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled: math } = useAppearancePreferences();
+  const canReadSelection = !props.streaming && readAloud.readable && settings.provider !== "off";
   const [shown, setShown] = useState<RenderedTextChangeEvent | null>(null);
   const container = useRef<ViewInstance>(null);
   const ranges = highlight && shown ? locator(readAloud.markdown, shown, math)(highlight) : null;
@@ -109,7 +110,7 @@ export function ReadAloudMarkdownText(
             : undefined
         }
         onReadFromSelection={
-          readAloud.readable && settings.provider !== "off" && shown
+          canReadSelection && shown
             ? (selection) => {
                 const from = readAloudSelectionSource(readAloud.markdown, shown, selection, {
                   math,
@@ -128,8 +129,8 @@ export function ReadAloudMarkdownText(
               }
             : undefined
         }
-        onRenderedTextChange={setShown}
-        onHighlightLayout={onHighlightLayout}
+        onRenderedTextChange={reading || canReadSelection ? setShown : undefined}
+        onHighlightLayout={reading ? onHighlightLayout : undefined}
       />
     </View>
   );

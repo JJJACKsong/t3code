@@ -16,6 +16,7 @@ import { formatSubagentDisplayTitle, subagentGroupSummary } from "../state/subag
 import {
   isLiveSubagentTurnItem,
   countLiveSubagentTurnItems,
+  createLiveSubagentCounter,
   createSubagentWakeMatcher,
   waitingOnSubagentsLabel,
 } from "../state/subagentRuntime.ts";
@@ -314,7 +315,11 @@ type ThreadFeedEntryContent =
       readonly deferredWorkItemIds?: ReadonlyArray<string>;
       /** Only live turns with agents can toggle their work. */
       readonly workingSince?: string;
-      readonly agents?: { readonly active: number; readonly total: number };
+      readonly agents?: {
+        readonly active: number;
+        readonly total: number;
+        readonly providers?: ReadonlyArray<ThreadFeedAgentProviderCount>;
+      };
       readonly agentsOnly?: boolean;
       /** Set under `summarizesWork`. */
       readonly work?: ThreadFeedWorkSummary;
@@ -353,6 +358,14 @@ type PresentedOnlyRow =
   | "work-toggle"
   | "thinking"
   | "viewed-images";
+
+export interface ThreadFeedAgentProviderCount {
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly driver: string;
+  readonly providerInstanceId: string;
+  readonly active: number;
+  readonly total: number;
+}
 
 export interface ThreadFeedWorkSummary {
   /** Null while part of the work is still on the server. */
@@ -2488,6 +2501,35 @@ function isAgentGroup(entry: ThreadFeedEntry): entry is ThreadFeedActivityGroup 
   );
 }
 
+function sameAgentCounts(
+  left: Extract<ThreadFeedEntry, { readonly type: "run-fold" }>["agents"],
+  right: Extract<ThreadFeedEntry, { readonly type: "run-fold" }>["agents"],
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  if (left.active !== right.active || left.total !== right.total) return false;
+  const leftProviders = left.providers;
+  const rightProviders = right.providers;
+  if (leftProviders === rightProviders) return true;
+  if (!leftProviders || !rightProviders || leftProviders.length !== rightProviders.length) {
+    return false;
+  }
+  for (let i = 0; i < leftProviders.length; i += 1) {
+    const a = leftProviders[i]!;
+    const b = rightProviders[i]!;
+    if (
+      a.driver !== b.driver ||
+      a.environmentId !== b.environmentId ||
+      a.providerInstanceId !== b.providerInstanceId ||
+      a.active !== b.active ||
+      a.total !== b.total
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function mobileAgentRows(
   agents: ThreadFeedActivity[],
   expanded: boolean,
@@ -2499,11 +2541,40 @@ function mobileAgentRows(
   const visible = new Set<ThreadFeedActivity>();
   const running: ThreadFeedActivity[] = [];
   const settled: ThreadFeedActivity[] = [];
-  const active = countLiveSubagentTurnItems(agents.map(({ projectedItem }) => projectedItem.item));
+  const countOnce = createLiveSubagentCounter();
+  let active = 0;
+  const providersByKey = new Map<
+    string,
+    {
+      readonly driver: string;
+      readonly providerInstanceId: string;
+      readonly environmentId: EnvironmentId | undefined;
+      active: number;
+      total: number;
+    }
+  >();
   for (const activity of agents) {
     const { item } = activity.projectedItem;
     if (item.type !== "subagent") continue;
     const live = isLiveSubagentTurnItem(item);
+    const environmentId = item.remoteChild?.environmentId;
+    const providerKey = JSON.stringify([environmentId, item.providerInstanceId, item.driver]);
+    let providerCount = providersByKey.get(providerKey);
+    if (!providerCount) {
+      providerCount = {
+        environmentId,
+        driver: item.driver,
+        providerInstanceId: item.providerInstanceId,
+        active: 0,
+        total: 0,
+      };
+      providersByKey.set(providerKey, providerCount);
+    }
+    providerCount.total += 1;
+    if (countOnce(item)) {
+      active += 1;
+      providerCount.active += 1;
+    }
     if (
       item.status === "failed" ||
       item.status === "waiting" ||
@@ -2535,7 +2606,13 @@ function mobileAgentRows(
         }
       : undefined;
   const last = toggle && agents.findLast((activity) => visible.has(activity));
-  return { counts: { active, total: agents.length }, visible, toggle, last };
+  const providers: ReadonlyArray<ThreadFeedAgentProviderCount> = [...providersByKey.values()];
+  return {
+    counts: { active, total: agents.length, ...(providers.length > 0 ? { providers } : {}) },
+    visible,
+    toggle,
+    last,
+  };
 }
 
 export function deriveThreadFeedPresentation(
@@ -2921,8 +2998,7 @@ export function deriveThreadFeedPresentation(
         row.createdAt !== fold.createdAt ||
         row.historyEndOrdinal !== historyEndOrdinal ||
         row.label !== fold.label ||
-        row.agents?.active !== agents?.counts.active ||
-        row.agents?.total !== agents?.counts.total ||
+        !sameAgentCounts(row.agents, agents?.counts) ||
         !sameWorkSummary(row.work, fold.work) ||
         row.expanded !== expanded ||
         row.deferredWorkItemIds?.join("|") !== fold.deferredWorkItemIds?.join("|")
@@ -3211,8 +3287,7 @@ function summarizedLiveFoldRow(
     cached.workingSince !== row.workingSince ||
     cached.label !== row.label ||
     cached.expanded !== row.expanded ||
-    cached.agents?.active !== row.agents?.active ||
-    cached.agents?.total !== row.agents?.total ||
+    !sameAgentCounts(cached.agents, row.agents) ||
     cached.deferredWorkItemIds?.join("|") !== row.deferredWorkItemIds?.join("|") ||
     !sameWorkSummary(cached.work, work)
   ) {

@@ -29,9 +29,9 @@ function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const registry = AtomRegistry.make();
   let latest: number | undefined;
-  function Probe() {
+  function Probe({ snapshotKey }: { snapshotKey?: string | undefined }) {
     const visible = useHomeRouteVisible();
-    const value = useAtomValueWhileVisible(shellsAtom, visible);
+    const value = useAtomValueWhileVisible(shellsAtom, visible, snapshotKey);
     useLayoutEffect(() => {
       latest = value;
     });
@@ -61,12 +61,12 @@ function setup() {
       );
     },
     /** A phone has no primary column: Home is the root page of its tab's slot. */
-    showHomeInTabSlot(active: boolean) {
+    showHomeInTabSlot(active: boolean, snapshotKey?: string) {
       act(() =>
         root.render(
           <RegistryContext.Provider value={registry}>
             <NativeWorkspaceTabActivityContext value={{ active, isActive: () => active }}>
-              <Probe />
+              <Probe snapshotKey={snapshotKey} />
             </NativeWorkspaceTabActivityContext>
           </RegistryContext.Provider>,
         ),
@@ -137,3 +137,18 @@ it.each([
     expect(home.latest, "the list under a Thread holds its rows").toBe(3);
   },
 );
+
+it("holds draft updates within a quick task and catches up on send or close", () => {
+  using home = setup();
+  recordHomeFocus();
+  home.showHomeInTabSlot(false, "first");
+  act(() => home.registry.set(shellsAtom, 1));
+  home.showHomeInTabSlot(false, "first");
+  expect(home.latest).toBe(0);
+  home.showHomeInTabSlot(false, "continued");
+  expect(home.latest).toBe(1);
+  act(() => home.registry.set(shellsAtom, 2));
+  expect(home.latest).toBe(1);
+  home.showHomeInTabSlot(true);
+  expect(home.latest).toBe(2);
+});

@@ -246,7 +246,9 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     if (mostRecentEventCount < nativeEventCount) return
 
     val value = document.optString("value")
-    if (document.optBoolean("isNativeEcho") && editor.text.toString() != value) return
+    val isNativeEcho = document.optBoolean("isNativeEcho")
+    val valueChanged = editor.text.toString() != value
+    if (isNativeEcho && valueChanged) return
 
     dictationId = document.optInt("dictationId", 0)
     val nextTokensJson = document.optString("tokensJson", "[]")
@@ -254,7 +256,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     val requestedSelection = document.optJSONObject("selection")
     val previousSelectionStart = editor.selectionStart.coerceAtLeast(0)
     val previousSelectionEnd = editor.selectionEnd.coerceAtLeast(0)
-    val valueChanged = editor.text.toString() != value
+    val reuseSpans = (tokens.isEmpty() && nextTokens.isEmpty()) ||
+      (isNativeEcho && tokens == nextTokens && tokenSpansMatch(value))
 
     applyingNativeValue = true
     try {
@@ -263,7 +266,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       }
       tokensJson = nextTokensJson
       tokens = nextTokens
-      applyTokenSpans()
+      if (!reuseSpans) applyTokenSpans()
       if (requestedSelection != null) {
         applySelection(
           requestedSelection.optInt("start", previousSelectionStart),
@@ -527,6 +530,21 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
 
   private var chipTypeface = T3ContextChip.typefaceFor("DMSans-Regular")
 
+  private fun tokenSpansMatch(value: String): Boolean {
+    val editable = editor.text ?: return false
+    val spans = editable.getSpans(0, editable.length, ComposerChipSpan::class.java)
+    if (spans.size != tokens.size) return false
+    return spans.indices.all { index ->
+      val span = spans[index]
+      val token = tokens[index]
+      span.token == token &&
+        editable.getSpanStart(span) == token.start &&
+        editable.getSpanEnd(span) == token.end &&
+        token.end - token.start == token.source.length &&
+        value.startsWith(token.source, token.start)
+    }
+  }
+
   private fun applyTokenSpans() {
     val editable = editor.text ?: return
     editable.getSpans(
@@ -541,6 +559,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       T3ChipIcons.load(context, token.iconUri, redrawChipsWithIcon)
       editable.setSpan(
         ComposerChipSpan(
+          token,
           T3ContextChip(
             content = T3ContextChip.Content(
               label = token.label,
@@ -605,6 +624,7 @@ private data class ComposerToken(
 )
 
 private class ComposerChipSpan(
+  val token: ComposerToken,
   private val chip: T3ContextChip
 ) : ReplacementSpan() {
   val iconUri get() = chip.iconUri

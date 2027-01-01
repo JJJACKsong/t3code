@@ -30,7 +30,7 @@ import { themeColorWithAlpha } from "../../../lib/mobileTheme";
 import { useEnvironmentServerConfig } from "../../../state/entities";
 import { useEnvironmentScope } from "../../../state/session";
 import type { FullText } from "../../../components/phone/FullTextSheet";
-import { collapse, REFLOW, useEntering } from "../../../components/phone/motion";
+import { usePhoneMotion } from "../../../components/phone/motion";
 import {
   CardButton,
   CardButtons,
@@ -67,7 +67,7 @@ export interface AskCardProps {
   /** Nothing else that waits comes after it. */
   readonly last: boolean;
   readonly nowMs: number;
-  readonly entering?: EntryExitAnimationFunction;
+  readonly entering?: false | EntryExitAnimationFunction;
   readonly onOpen: () => void;
   readonly onOpenThread: (thread: ScopedThreadRef) => void;
   readonly onReply: (target: ReplyTarget) => void;
@@ -173,7 +173,7 @@ const SENDING_NOTE_MS = 500;
 export function AskCard(props: AskCardProps) {
   const gt = useGT();
   const colors = usePhoneColors();
-  const entering = useEntering(props.entering);
+  const { entering, reflow, collapse } = usePhoneMotion(props.entering);
   const atRest = useCardsAtRest(props.arrangement);
   const { entry, requests } = props;
   const loaded = requests.requests.get(entry.key);
@@ -198,7 +198,7 @@ export function AskCard(props: AskCardProps) {
   return (
     <Animated.View
       pointerEvents={atRest ? "auto" : "none"}
-      layout={REFLOW}
+      layout={reflow}
       entering={entering}
       exiting={collapse}
       style={{

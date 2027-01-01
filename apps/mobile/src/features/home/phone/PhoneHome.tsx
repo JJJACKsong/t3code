@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { homeJustCleared, type HomeStanding } from "@t3tools/client-runtime/home-overview";
 import { SCRATCH_PROJECT_SCOPE_KEY } from "@t3tools/client-runtime/state/project-grouping";
@@ -6,7 +6,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react-native";
-import { use, useEffect, useMemo, useRef, useState } from "react";
+import { use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, View, type TextInputInstance } from "react-native";
 
 import { useHardwareBack } from "../../../lib/backHandler";
@@ -25,6 +25,10 @@ import { WorkspaceTabsContext } from "../../layout/workspace/WorkspaceTabsContex
 import { useSelectWorkspaceDetail } from "../../layout/workspace/useSelectWorkspaceDetail";
 import type { WorkspaceDetail } from "../../layout/workspace/workspace-detail-selection";
 import { openSettings } from "../../settings/settings-navigation";
+import {
+  useActiveTaskboardCount,
+  useDefaultTaskboardEnvironmentId,
+} from "../../../state/taskboard";
 import { useBoardVisit } from "../../taskboard/boardVisit";
 import { PhoneTaskboard } from "../../taskboard/phone/PhoneTaskboard";
 import { useThreadListShelfPreferences } from "../../threads/use-thread-list-shelf-preferences";
@@ -42,7 +46,18 @@ import { FullTextSheet, type FullText } from "../../../components/phone/FullText
 import { FilterSheet, MoreSheet } from "./MoreSheet";
 import { NowPage } from "./NowPage";
 import { PhoneHeader } from "./PhoneHeader";
-import { PHONE_TABS, PhoneTabBar, usePhoneTabBarClearance, type PhoneTab } from "./PhoneTabBar";
+import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
+import { PhoneText } from "../../../components/phone/PhoneText";
+import {
+  getHandledPhoneHomeCommandSeq,
+  markPhoneHomeCommandHandled,
+  peekPendingPhoneHomeTab,
+  phoneHomeCommandAtom,
+  phoneHomePageAtom,
+  registerPhoneHomeNewTask,
+  type PhoneHomePage,
+  type PhoneHomeTab,
+} from "./phoneHomeNavigation";
 import { usePhoneColors } from "../../../components/phone/phoneTheme";
 import { continueQuickTask, openQuickTask, openQuickTaskIn, type QuickTask } from "./quickTask";
 import { QuickTaskSheet } from "./QuickTaskSheet";
@@ -57,9 +72,11 @@ import { useWorkspaceNames } from "../../../state/use-workspace-names";
 /** A reply sheet is the request it answers, so a late outcome cannot close the next one. */
 type Sheet = "more" | "filter" | "task" | "text" | ReplyTarget;
 
+const PAGE_ORDER: ReadonlyArray<PhoneHomePage> = ["now", "chats", "tasks", "folders"];
+
 interface Page {
-  /** Folders open from the More sheet and belong to no tab. */
-  readonly name: PhoneTab | "folders";
+  /** Tasks and folders open from Home and belong to neither Reminders nor Chats. */
+  readonly name: PhoneHomePage;
   readonly arrival: 1 | -1 | null;
 }
 
@@ -79,17 +96,22 @@ export function PhoneHome() {
   const visible = useHomeRouteVisible();
   const { setPrimarySidebarSearchQuery: setQuery } = useAdaptiveWorkspaceLayout();
   const { primarySidebarSearchQuery: query } = useWorkspacePaneState();
+  const registry = use(RegistryContext);
   const workspace = use(WorkspaceTabsContext);
-  const clearance = usePhoneTabBarClearance();
+  const clearance = workspace?.bottomClearance ?? 16;
   const { showRoomSeats, toggleShowRoomSeats } = useThreadListShelfPreferences();
   const rememberQuery = useRememberThreadSearch();
 
+  const [initialTabCommand] = useState(() => peekPendingPhoneHomeTab(registry));
+  const initialCommandSeqRef = useRef(initialTabCommand?.seq ?? 0);
   const [page, setPage] = useState<Page>(() => ({
-    name: query === "" ? "now" : "chats",
+    name: initialTabCommand?.tab ?? (query === "" ? "now" : "chats"),
     arrival: null,
   }));
   const [searchOpen, setSearchOpen] = useState(query !== "");
   const searchOriginRef = useRef<Page["name"] | null>(null);
+  const tasksOriginRef = useRef<PhoneHomeTab>("now");
+  const foldersOriginRef = useRef<PhoneHomeTab | "tasks">("now");
   const [sheet, setSheetState] = useState<Sheet | null>(null);
   // Sends finish long after the render that started them, so they ask what is open by then.
   const openSheet = useRef<Sheet | null>(null);
@@ -129,10 +151,17 @@ export function PhoneHome() {
     onBeforeOpenThread: () => rememberQuery(query),
     filtersOrigin: true,
     viewKey: page.name,
+    freezeDraftsFor: listsThreads && sheet === "task" ? task?.flowKey : undefined,
     roomSeats: { shown: showRoomSeats, toggle: toggleShowRoomSeats },
   });
   const environmentId = source.selectedEnvironmentId;
-  const { overview, rooms, environments, nowMs } = useHomeOverview(visible, environmentId);
+  const taskboardEnvironmentId = useDefaultTaskboardEnvironmentId(environmentId);
+  const activeTaskboardCount = useActiveTaskboardCount(taskboardEnvironmentId);
+  const { overview, rooms, environments, nowMs } = useHomeOverview(
+    visible,
+    environmentId,
+    page.name === "now",
+  );
   const requests = useHomeRequests(overview, {
     visible,
     shown: page.name === "now",
@@ -207,9 +236,15 @@ export function PhoneHome() {
     }
     board.onVisit({ query: "" });
     rowOpenRef.current = null;
-    const position = (candidate: Page["name"]) =>
-      candidate === "folders" ? PHONE_TABS.length : PHONE_TABS.indexOf(candidate);
-    setPage({ name, arrival: position(name) > position(page.name) ? 1 : -1 });
+    setPage({ name, arrival: PAGE_ORDER.indexOf(name) > PAGE_ORDER.indexOf(page.name) ? 1 : -1 });
+  };
+  const openTasks = () => {
+    if (page.name === "now" || page.name === "chats") tasksOriginRef.current = page.name;
+    showPage("tasks");
+  };
+  const openFolders = () => {
+    if (page.name !== "folders") foldersOriginRef.current = page.name;
+    showPage("folders");
   };
   const openSearch = () => {
     if (!searching) searchOriginRef.current = page.name;
@@ -219,9 +254,10 @@ export function PhoneHome() {
     return true;
   };
   useHardwareKeyboardCommand("focusSearch", openSearch);
-  useHardwareBack(page.name !== "now" || searching, () => {
+  useHardwareBack(sheet === null && listsThreads && !source.selection.active, () => {
     if (searching && Keyboard.isVisible()) Keyboard.dismiss();
     else if (searching) closeSearch();
+    else if (page.name === "folders") showPage(foldersOriginRef.current);
     else showPage("now");
     return true;
   });
@@ -291,196 +327,283 @@ export function PhoneHome() {
       ? openSettings(navigation, "SettingsEnvironments")
       : source.addConnection();
 
-  const controls = useMemo(
-    () => (workspace ? { ...workspace, bottomClearance: clearance } : null),
-    [workspace, clearance],
-  );
+  const fabNewTask = () => {
+    if (page.name !== "now" && page.name !== "chats") {
+      source.startNewTask();
+      return;
+    }
+    newTask();
+  };
+  const selectTabFromBar = (tab: PhoneHomeTab) => {
+    if (openSheet.current !== null) closeSheet();
+    if (tab === page.name) scroller.current?.toTop();
+    else showPage(tab);
+  };
+  const command = useAtomValue(phoneHomeCommandAtom);
+  const lastHandledCommandSeqRef = useRef(0);
+  const handlersRef = useRef({
+    selectTab: selectTabFromBar,
+    dismissSheet: () => {
+      if (openSheet.current !== null) closeSheet();
+    },
+    newTask: fabNewTask,
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the registered FAB and command handlers pointed at the latest render closure
+  useLayoutEffect(() => {
+    handlersRef.current = {
+      selectTab: selectTabFromBar,
+      dismissSheet: () => {
+        if (openSheet.current !== null) closeSheet();
+      },
+      newTask: fabNewTask,
+    };
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the active PhoneHome sub-page so the native bottom bar highlights it
+  useLayoutEffect(() => {
+    registry.set(phoneHomePageAtom, page.name);
+  }, [page.name, registry]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes monotonic bottom-bar commands emitted through phoneHomeCommandAtom
+  useEffect(() => {
+    if (command === null) return;
+    const handled = Math.max(
+      lastHandledCommandSeqRef.current,
+      getHandledPhoneHomeCommandSeq(registry),
+    );
+    if (command.seq <= handled) return;
+    lastHandledCommandSeqRef.current = command.seq;
+    markPhoneHomeCommandHandled(command.seq, registry);
+    if (command.seq === initialCommandSeqRef.current && command.kind === "selectTab") return;
+    if (command.kind === "dismissSheet") {
+      handlersRef.current.dismissSheet();
+      return;
+    }
+    handlersRef.current.selectTab(command.tab);
+  }, [command, registry]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the QuickTaskSheet launcher for AndroidHomeFabLayout while on Reminders or Chats
+  useEffect(() => registerPhoneHomeNewTask(() => handlersRef.current.newTask()), []);
+
+  const taskboardButton =
+    page.name === "now" || page.name === "chats" ? (
+      <View style={{ position: "relative" }}>
+        <PhoneIconButton
+          variant="tonal"
+          accessibilityLabel={
+            activeTaskboardCount > 0
+              ? gt`Taskboard (${{ count: activeTaskboardCount }})`
+              : gt({ context: "mobile navigation entry button" })`Taskboard`
+          }
+          icon="square.grid.2x2"
+          onPress={openTasks}
+        />
+        {activeTaskboardCount > 0 ? (
+          <View
+            pointerEvents="none"
+            importantForAccessibility="no-hide-descendants"
+            style={{
+              position: "absolute",
+              top: -3,
+              right: -3,
+              minWidth: 18,
+              height: 18,
+              paddingHorizontal: 4,
+              borderRadius: 9,
+              backgroundColor: colors.primary,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <PhoneText size={10} weight="bold" inControl color={colors.onPrimary}>
+              {activeTaskboardCount > 99 ? "99+" : String(activeTaskboardCount)}
+            </PhoneText>
+          </View>
+        ) : null}
+      </View>
+    ) : null;
+
   return (
-    <WorkspaceTabsContext value={controls}>
-      <View style={{ flex: 1, backgroundColor: colors.surface }}>
-        <View
-          style={{ flex: 1 }}
-          importantForAccessibility={sheet === null ? "auto" : "no-hide-descendants"}
-        >
-          {page.name === "tasks" ? (
-            <PhoneTaskboard
-              {...board}
-              environments={machines}
-              environmentId={environmentId}
-              attentionEnvironmentIds={overview.attentionEnvironmentIds}
-              onEnvironmentChange={changeEnvironment}
-              paddingBottom={clearance}
-              scrollerRef={scroller}
+    <View style={{ flex: 1, backgroundColor: colors.surface }}>
+      <View
+        style={{ flex: 1 }}
+        importantForAccessibility={sheet === null ? "auto" : "no-hide-descendants"}
+      >
+        {page.name === "tasks" ? (
+          <PhoneTaskboard
+            visible={visible}
+            {...board}
+            environments={machines}
+            environmentId={environmentId}
+            attentionEnvironmentIds={overview.attentionEnvironmentIds}
+            onEnvironmentChange={changeEnvironment}
+            paddingBottom={clearance}
+            scrollerRef={scroller}
+            onBack={() => showPage(tasksOriginRef.current)}
+            onOpenMore={() => setSheet("more")}
+            onOpenEnvironments={openEnvironments}
+          />
+        ) : (
+          <>
+            <PhoneHeader
+              title={
+                page.name === "now"
+                  ? greeting
+                  : page.name === "chats"
+                    ? gt({ context: "bottom tab: rooms and threads" })`Chats`
+                    : gt`Project folders`
+              }
+              onBack={
+                page.name === "folders" ? () => showPage(foldersOriginRef.current) : undefined
+              }
+              search={{
+                open: searching,
+                label: gt`Search chats`,
+                query,
+                inputRef: searchInput,
+                onOpen: openSearch,
+                onClose: closeSearch,
+                onChange: setQuery,
+                onSubmit: () => rememberQuery(query),
+                onOpenFilter: listsThreads ? () => setSheet("filter") : undefined,
+              }}
+              actions={taskboardButton}
               onOpenMore={() => setSheet("more")}
               onOpenEnvironments={openEnvironments}
             />
-          ) : (
-            <>
-              <PhoneHeader
-                title={
-                  page.name === "now"
-                    ? greeting
-                    : page.name === "chats"
-                      ? gt({ context: "bottom tab: rooms and threads" })`Chats`
-                      : gt`Project folders`
-                }
-                onBack={page.name === "folders" ? () => showPage("now") : undefined}
-                search={{
-                  open: searching,
-                  label: gt`Search chats`,
-                  query,
-                  inputRef: searchInput,
-                  onOpen: openSearch,
-                  onClose: closeSearch,
-                  onChange: setQuery,
-                  onSubmit: () => rememberQuery(query),
-                  onOpenFilter: listsThreads ? () => setSheet("filter") : undefined,
-                }}
-                onOpenMore={() => setSheet("more")}
-                onOpenEnvironments={openEnvironments}
-              />
-              <EnvironmentStrip
-                environments={machines}
-                selectedEnvironmentId={environmentId}
-                attentionEnvironmentIds={overview.attentionEnvironmentIds}
-                onSelect={changeEnvironment}
-              />
-              {listsThreads ? <FilterChips filters={filters} /> : null}
-              <View style={{ flex: 1 }}>
-                <EnvironmentPager
-                  environmentIds={environmentIds}
-                  selectedEnvironmentId={environmentId}
-                  enabled={!searching && !source.selection.active}
-                  isBlocked={() => rowOpenRef.current?.() ?? false}
-                  onChange={changeEnvironment}
-                >
-                  {page.name === "now" ? (
-                    <NowPage
-                      overview={overview}
-                      requests={requests}
-                      leaving={leaving}
-                      unsent={unsent}
-                      environmentId={environmentId}
-                      machineName={machineName}
-                      machineLink={(id) => linkById.get(id) ?? "offline"}
-                      machineCount={source.environments.length}
-                      names={names}
-                      workspaceOf={workspaceOf}
-                      scrollerRef={scroller}
-                      nowMs={nowMs}
-                      arrival={page.arrival}
-                      celebration={shown.celebration}
-                      launchedKey={launchedKey}
-                      paddingBottom={Math.max(clearance, noticeClearance)}
-                      onOpen={open}
-                      onOpenUnsent={source.openPendingTask}
-                      onOpenEnvironments={openEnvironments}
-                      onOpenThread={openAsking}
-                      onSeen={(entries, options) => void markSeen(entries, options)}
-                      onReply={(target) => {
-                        setReply(target);
-                        setSheet(target);
-                      }}
-                      onShowText={(content) => {
-                        setFullText(content);
-                        setSheet("text");
-                      }}
-                    />
-                  ) : (
-                    <ChatsPage
-                      key={page.name}
-                      list={list}
-                      view={page.name === "folders" ? "workspaces" : "conversations"}
-                      arrival={page.arrival}
-                      paddingBottom={clearance}
-                      names={names}
-                      syncing={environments.some(
-                        (environment) =>
-                          environment.link === "syncing" &&
-                          (environmentId === null || environment.environmentId === environmentId),
-                      )}
-                      shownInFull={shownInFull}
-                      onShownInFullChange={setShownInFull}
-                      onNewTaskIn={newTaskIn}
-                      scrollerRef={scroller}
-                      onOpenRoom={(room) => openDetail(roomDetail(room))}
-                      rowOpenRef={rowOpenRef}
-                    />
-                  )}
-                </EnvironmentPager>
-                <RecentSearchList
-                  active={searching && query.trim() === ""}
-                  onSelect={setQuery}
-                  contentContainerStyle={{ paddingTop: 8, paddingBottom: clearance }}
-                />
-              </View>
-              {page.name === "now" ? (
-                <ThreadUndoNotice
-                  visible={visible}
-                  onOpenThread={source.openThread}
-                  onClearanceChange={setNoticeClearance}
-                />
-              ) : null}
-            </>
-          )}
-          {source.selection.active ? null : (
-            <PhoneTabBar
-              selected={page.name === "folders" ? null : page.name}
-              onSelect={(tab) => {
-                if (tab === page.name) scroller.current?.toTop();
-                else showPage(tab);
-              }}
-              onNewTask={newTask}
+            <EnvironmentStrip
+              environments={machines}
+              selectedEnvironmentId={environmentId}
+              attentionEnvironmentIds={overview.attentionEnvironmentIds}
+              onSelect={changeEnvironment}
             />
-          )}
-        </View>
-        <MoreSheet
-          open={sheet === "more"}
-          immediateExit={sheet === "filter"}
-          onClose={closeSheet}
-          onOpenFolders={() => showPage("folders")}
-          onOpenFilter={() => {
-            if (!listsThreads) showPage("chats");
-            setSheet("filter");
-          }}
-        />
-        <FilterSheet
-          open={sheet === "filter"}
-          items={filter.items.filter(
-            (item) => item.id !== "environment" && !(nonEmptySearch && item.id === "room-seats"),
-          )}
-          onClose={closeSheet}
-        />
-        <QuickTaskSheet
-          open={sheet === "task"}
-          task={task}
-          environmentId={environmentId}
-          machineName={machineName}
-          machineCount={source.environments.length}
-          onClose={closeSheet}
-          onTaskChange={setTask}
-          onSent={taskSent}
-          onMoreOptions={(draftId, project) => {
-            closeSheet();
-            source.openThread({
-              draft: {
-                environmentId: String(project.environmentId),
-                projectId: String(project.id),
-                draftId,
-              },
-            });
-          }}
-        />
-        <ReplySheet
-          open={reply !== null && sheet === reply}
-          target={reply}
-          requests={requests}
-          onClose={closeSheet}
-          isShown={(target) => openSheet.current === target}
-          onOpenThread={openAsking}
-        />
-        <FullTextSheet open={sheet === "text"} content={fullText} onClose={closeSheet} />
+            {listsThreads ? <FilterChips filters={filters} /> : null}
+            <View style={{ flex: 1 }}>
+              <EnvironmentPager
+                environmentIds={environmentIds}
+                selectedEnvironmentId={environmentId}
+                enabled={!searching && !source.selection.active}
+                isBlocked={() => rowOpenRef.current?.() ?? false}
+                onChange={changeEnvironment}
+              >
+                {page.name === "now" ? (
+                  <NowPage
+                    visible={visible}
+                    overview={overview}
+                    requests={requests}
+                    leaving={leaving}
+                    unsent={unsent}
+                    environmentId={environmentId}
+                    machineName={machineName}
+                    machineLink={(id) => linkById.get(id) ?? "offline"}
+                    machineCount={source.environments.length}
+                    names={names}
+                    workspaceOf={workspaceOf}
+                    scrollerRef={scroller}
+                    nowMs={nowMs}
+                    arrival={page.arrival}
+                    celebration={shown.celebration}
+                    launchedKey={launchedKey}
+                    paddingBottom={Math.max(clearance, noticeClearance)}
+                    onOpen={open}
+                    onOpenUnsent={source.openPendingTask}
+                    onOpenEnvironments={openEnvironments}
+                    onOpenThread={openAsking}
+                    onSeen={(entries, options) => void markSeen(entries, options)}
+                    onReply={(target) => {
+                      setReply(target);
+                      setSheet(target);
+                    }}
+                    onShowText={(content) => {
+                      setFullText(content);
+                      setSheet("text");
+                    }}
+                  />
+                ) : (
+                  <ChatsPage
+                    key={page.name}
+                    list={list}
+                    view={page.name === "folders" ? "workspaces" : "conversations"}
+                    arrival={page.arrival}
+                    paddingBottom={clearance}
+                    names={names}
+                    syncing={environments.some(
+                      (environment) =>
+                        environment.link === "syncing" &&
+                        (environmentId === null || environment.environmentId === environmentId),
+                    )}
+                    shownInFull={shownInFull}
+                    onShownInFullChange={setShownInFull}
+                    onNewTaskIn={newTaskIn}
+                    scrollerRef={scroller}
+                    onOpenRoom={(room) => openDetail(roomDetail(room))}
+                    rowOpenRef={rowOpenRef}
+                  />
+                )}
+              </EnvironmentPager>
+              <RecentSearchList
+                active={searching && query.trim() === ""}
+                onSelect={setQuery}
+                contentContainerStyle={{ paddingTop: 8, paddingBottom: clearance }}
+              />
+            </View>
+            {page.name === "now" ? (
+              <ThreadUndoNotice
+                visible={visible}
+                onOpenThread={source.openThread}
+                onClearanceChange={setNoticeClearance}
+              />
+            ) : null}
+          </>
+        )}
       </View>
-    </WorkspaceTabsContext>
+      <MoreSheet
+        open={sheet === "more"}
+        immediateExit={sheet === "filter"}
+        onClose={closeSheet}
+        onOpenFolders={openFolders}
+        onOpenFilter={() => {
+          if (!listsThreads) showPage("chats");
+          setSheet("filter");
+        }}
+      />
+      <FilterSheet
+        open={sheet === "filter"}
+        items={filter.items.filter(
+          (item) => item.id !== "environment" && !(nonEmptySearch && item.id === "room-seats"),
+        )}
+        onClose={closeSheet}
+      />
+      <QuickTaskSheet
+        open={sheet === "task"}
+        task={task}
+        environmentId={environmentId}
+        machineName={machineName}
+        machineCount={source.environments.length}
+        onClose={closeSheet}
+        onTaskChange={setTask}
+        onSent={taskSent}
+        onMoreOptions={(draftId, project) => {
+          closeSheet();
+          source.openThread({
+            draft: {
+              environmentId: String(project.environmentId),
+              projectId: String(project.id),
+              draftId,
+            },
+          });
+        }}
+      />
+      <ReplySheet
+        open={reply !== null && sheet === reply}
+        target={reply}
+        onClosed={(target) => {
+          if (openSheet.current === target) return;
+          setReply((current) => (current === target ? null : current));
+        }}
+        requests={requests}
+        onClose={closeSheet}
+        isShown={(target) => openSheet.current === target}
+        onOpenThread={openAsking}
+      />
+      <FullTextSheet open={sheet === "text"} content={fullText} onClose={closeSheet} />
+    </View>
   );
 }

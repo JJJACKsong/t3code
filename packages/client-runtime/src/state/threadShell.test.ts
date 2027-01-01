@@ -119,6 +119,28 @@ describe("v2 thread shell lists", () => {
     expect(groups()).toEqual([group, group]);
   });
 
+  it("publishes only room link metadata and tracks matching ids across machines", () => {
+    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
+    const links = threads.roomLinkThreadsAtom([v2ThreadShell.id]);
+    registry.mount(links);
+    const original = registry.get(links);
+    expect(original.map((link) => link.environmentId)).toEqual([
+      environmentId,
+      remoteEnvironmentId,
+    ]);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        { ...v2ThreadShell, title: "new title" },
+        { ...v2ThreadShell, id: ThreadId.make("background") },
+      ],
+    });
+    expect(registry.get(threads.roomLinkThreadsAtom([v2ThreadShell.id]))).toBe(original);
+    registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [] });
+    expect(registry.get(links).map((link) => link.environmentId)).toEqual([environmentId]);
+    registry.dispose();
+  });
+
   it("hides a moved thread's copy only once its continuation is known to be archived or deleted", () => {
     const { registry, threads, snapshotAtom, shellStateAtom, threadFamilyAtom, catalogValueAtom } =
       makeHarness([environmentId, remoteEnvironmentId]);

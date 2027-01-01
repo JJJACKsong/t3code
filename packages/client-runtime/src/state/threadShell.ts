@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { threadPullRequestsOf } from "../threadPullRequests.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 import { getShellArrayReplacementIndex } from "./shellReducer.ts";
 
@@ -900,6 +901,34 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-thread-refs-by-project:${environmentId}`));
   });
 
+  // Tasks carry an unscoped thread id. Look up that id on every enabled machine to detect collisions.
+  const roomLinkThreadAtom = Atom.family((id: ThreadId) =>
+    Atom.make((get) => {
+      const matches = [];
+      for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+        const thread = get(environmentThreadIndexAtom(environmentId)).get(id);
+        if (thread)
+          matches.push({
+            id,
+            environmentId,
+            projectId: thread.projectId,
+            pullRequests: threadPullRequestsOf(thread),
+          });
+      }
+      return matches;
+    }).pipe(
+      Atom.withEquality(sameData),
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`room-link-thread:${id}`),
+    ),
+  );
+  const roomLinkThreadsAtom = Atom.family((ids: readonly ThreadId[]) =>
+    Atom.make((get) => ids.flatMap((id) => get(roomLinkThreadAtom(id)))).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel("room-link-threads"),
+    ),
+  );
+
   // A removed environment's snapshot outlives it while a screen still reads it.
   const environmentRemovedAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -1394,6 +1423,7 @@ export function createEnvironmentThreadShellAtoms(input: {
   return {
     environmentThreadsAtom,
     environmentThreadIndexAtom,
+    roomLinkThreadsAtom,
     environmentThreadRefsAtom,
     environmentThreadRefsByProjectAtom,
     threadRefsAtom,

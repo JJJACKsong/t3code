@@ -2184,6 +2184,7 @@ describe("buildThreadFeed", () => {
       id: string,
       ordinal: number,
       status: "running" | "pending",
+      host = "linked",
     ): OrchestrationV2TurnItem => ({
       ...base(id, `2026-06-20T00:00:0${ordinal}.000Z`, ordinal),
       status,
@@ -2195,7 +2196,7 @@ describe("buildThreadFeed", () => {
       providerInstanceId: ProviderInstanceId.make("antigravity"),
       childThreadId: null,
       remoteChild: {
-        environmentId: EnvironmentId.make("linked"),
+        environmentId: EnvironmentId.make(host),
         threadId: ThreadId.make("remote-thread"),
         label: "Linked",
       },
@@ -2203,22 +2204,42 @@ describe("buildThreadFeed", () => {
       result: null,
     });
     const startedAt = "2026-06-20T00:00:01.000Z";
-    const presented = deriveThreadFeedPresentation(
-      buildThreadFeed([
-        projected(userMessage(), 0),
-        projected(followUp("follow-up-1", 2, "running"), 1),
-        projected(followUp("follow-up-2", 3, "pending"), 2),
-      ]),
-      { runId, status: "running" as const, startedAt, completedAt: null },
-      new Set(),
-      new Set(),
-      startedAt,
-      false,
-      undefined,
-      { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
-    );
-    expect(presented.find((entry) => entry.type === "run-fold")).toMatchObject({
-      agents: { active: 1 },
+    const present = (other: OrchestrationV2TurnItem[] = []) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed([
+          projected(userMessage(), 0),
+          projected(followUp("follow-up-1", 2, "running"), 1),
+          projected(followUp("follow-up-2", 3, "pending"), 2),
+          ...other.map((item, index) => projected(item, index + 3)),
+        ]),
+        { runId, status: "running" as const, startedAt, completedAt: null },
+        new Set(),
+        new Set(),
+        startedAt,
+        false,
+        undefined,
+        {
+          hasSubagents: true,
+          summarizesWork: true,
+          toolCallVisibility: "showAll",
+          revealedMessageId: null,
+        },
+      );
+    expect(present().find((entry) => entry.type === "run-fold")).toMatchObject({
+      agents: { active: 1, providers: [{ environmentId: "linked", active: 1, total: 2 }] },
+    });
+    expect(
+      present([followUp("follow-up-3", 4, "running", "another")]).find(
+        (entry) => entry.type === "run-fold",
+      ),
+    ).toMatchObject({
+      agents: {
+        active: 2,
+        providers: [
+          { environmentId: "linked", active: 1, total: 2 },
+          { environmentId: "another", active: 1, total: 1 },
+        ],
+      },
     });
   });
 
@@ -4407,4 +4428,109 @@ it("holds back a run-less reply's footer only while run-less work is active", ()
     false,
   );
   expect(feedReplyIsInProgress(imported, { ...idle, runlessWorkActive: true })).toBe(true);
+});
+
+it("tracks per-provider subagent counts in first-appearance order and refreshes cached run-fold rows", () => {
+  const makeSubagent = (
+    id: string,
+    ordinal: number,
+    driver: string,
+    providerInstanceId: string,
+    status: "running" | "completed",
+  ): OrchestrationV2TurnItem => ({
+    ...base(id, `2026-06-20T00:00:0${ordinal}.000Z`, ordinal),
+    status,
+    completedAt:
+      status === "completed" ? DateTime.makeUnsafe(`2026-06-20T00:00:0${ordinal}.000Z`) : null,
+    type: "subagent",
+    subagentId: NodeId.make(id),
+    origin: "app_owned",
+    driver: ProviderDriverKind.make(driver),
+    providerInstanceId: ProviderInstanceId.make(providerInstanceId),
+    childThreadId: null,
+    prompt: id,
+    result: null,
+  });
+
+  const startedAt = "2026-06-20T00:00:01.000Z";
+  const display = {
+    hasSubagents: true,
+    summarizesWork: true,
+    toolCallVisibility: "showAll" as const,
+    revealedMessageId: null,
+  };
+  const present = (
+    items: ReadonlyArray<OrchestrationV2TurnItem>,
+    status: "running" | "completed",
+  ) =>
+    deriveThreadFeedPresentation(
+      buildThreadFeed(
+        [userMessage(), ...items, ...(status === "completed" ? [assistantMessage()] : [])].map(
+          (item, index) => projected(item, index),
+        ),
+      ),
+      {
+        runId,
+        status,
+        startedAt,
+        completedAt: status === "completed" ? "2026-06-20T00:00:10.000Z" : null,
+      },
+      new Set(),
+      new Set(),
+      status === "running" ? startedAt : null,
+      false,
+      undefined,
+      display,
+    );
+
+  const liveFirst = present(
+    [
+      makeSubagent("s1", 1, "codex", "codex", "running"),
+      makeSubagent("s2", 2, "acpRegistry", "acpRegistry_antigravity_cli", "running"),
+      makeSubagent("s3", 3, "codex", "codex", "completed"),
+      makeSubagent("s4", 4, "acpRegistry", "acpRegistry_other", "running"),
+    ],
+    "running",
+  );
+  const foldFirst = liveFirst.find((entry) => entry.type === "run-fold");
+  expect(foldFirst?.agents).toEqual({
+    active: 3,
+    total: 4,
+    providers: [
+      { driver: "codex", providerInstanceId: "codex", active: 1, total: 2 },
+      {
+        driver: "acpRegistry",
+        providerInstanceId: "acpRegistry_antigravity_cli",
+        active: 1,
+        total: 1,
+      },
+      { driver: "acpRegistry", providerInstanceId: "acpRegistry_other", active: 1, total: 1 },
+    ],
+  });
+
+  // Completing a subagent must bust cachedSummarizedFoldRow even when the turn is still live.
+  const liveSecond = present(
+    [
+      makeSubagent("s1", 1, "codex", "codex", "completed"),
+      makeSubagent("s2", 2, "acpRegistry", "acpRegistry_antigravity_cli", "running"),
+      makeSubagent("s3", 3, "codex", "codex", "completed"),
+      makeSubagent("s4", 4, "acpRegistry", "acpRegistry_other", "running"),
+    ],
+    "running",
+  );
+  const foldSecond = liveSecond.find((entry) => entry.type === "run-fold");
+  expect(foldSecond?.agents).toEqual({
+    active: 2,
+    total: 4,
+    providers: [
+      { driver: "codex", providerInstanceId: "codex", active: 0, total: 2 },
+      {
+        driver: "acpRegistry",
+        providerInstanceId: "acpRegistry_antigravity_cli",
+        active: 1,
+        total: 1,
+      },
+      { driver: "acpRegistry", providerInstanceId: "acpRegistry_other", active: 1, total: 1 },
+    ],
+  });
 });

@@ -180,8 +180,14 @@ export function composerContextEditorTokens(
     tokens.filter((token) => token.type !== "skill" || knownSkills.has(token.value)),
     links,
   );
-  const taken = [...inlineTokens, ...links, ...composerMathRanges(text, markdownMathRanges)];
-  const models = excludeOverlappingRanges(modelTokens, taken);
+  const models =
+    modelTokens.length === 0
+      ? modelTokens
+      : excludeOverlappingRanges(modelTokens, [
+          ...inlineTokens,
+          ...links,
+          ...composerMathRanges(text, markdownMathRanges),
+        ]);
   return [
     ...inlineTokens,
     ...references.map((ref) => ({

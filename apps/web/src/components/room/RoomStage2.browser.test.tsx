@@ -460,6 +460,10 @@ it("prepends earlier room messages without moving the reader or acknowledging hi
     scroller.scrollTop = scroller.scrollHeight;
     scroller.dispatchEvent(new Event("scroll"));
   });
+  // The prepended rows can still be waiting for ResizeObserver to reconcile the new bottom.
+  await expect
+    .element(screen.getByTestId("room-chat-scroll-bottom-button"))
+    .not.toBeInTheDocument();
   await act(() => {
     vi.advanceTimersByTime(500);
   });

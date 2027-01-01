@@ -20,7 +20,9 @@ export function useTaskPlace(
   const names = useWorkspaceNames(selectedEnvironmentId, machines);
   return ({ board, task }: TaskboardRow): string => {
     const thread = threads.get(task.currentThreadId.trim());
-    const project = resolveTargetProjectForTask(task, projects, board.environmentId);
+    const project = thread
+      ? null
+      : resolveTargetProjectForTask(task, projects, board.environmentId);
     const key = thread
       ? threadWorkspaceKey(workspaces, thread)
       : project

@@ -141,6 +141,7 @@ vi.mock("react-native", () => ({
 }));
 
 vi.mock("@react-navigation/native", () => ({
+  useIsFocused: () => true,
   StackActions: {
     push: (name: string, params?: object) => ({ type: "PUSH", payload: { name, params } }),
   },
@@ -446,6 +447,11 @@ vi.mock("../../lib/uuid", () => ({
   uuidv4: () => "req-uuid-1",
 }));
 
+vi.mock("../../state/threads", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  return { environmentThreadShells: { threadShellsAtom: Atom.make(() => mocks.threadShells) } };
+});
+vi.mock("../../components/phone/PhoneRow", () => ({ ProgressWave: mocks.nothing }));
 vi.mock("../../state/entities", () => ({
   useProjects: () => mocks.projects,
   useThreadShells: () => mocks.threadShells,

@@ -46,8 +46,8 @@ export function MoreFilters(props: {
         open={choosing}
         label={gt`Filter by project`}
         onClose={() => setChoosing(false)}
+        header={<SheetTitle>{gt`Filter by project`}</SheetTitle>}
       >
-        <SheetTitle>{gt`Filter by project`}</SheetTitle>
         <ProjectChoices
           actions={choices?.subactions ?? []}
           projectOf={projects.byActionId}

@@ -5,7 +5,14 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { buildReviewParsedDiff, reviewTurnDiffsBySectionId } from "../features/review/reviewModel";
 import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
-import { lastReviewTurnDiffsAtom, recordReviewTurnDiffAnswer } from "./reviewTurnDiffs";
+import {
+  clearReviewSources,
+  lastReviewGitSectionsAtom,
+  recordReviewGitSections,
+  watchReviewSection,
+  lastReviewTurnDiffsAtom,
+  recordReviewTurnDiffAnswer,
+} from "./reviewTurnDiffs";
 
 const environmentId = EnvironmentId.make("env-1");
 const threadId = ThreadId.make("thread-1");
@@ -89,6 +96,76 @@ describe("reviewTurnDiffText", () => {
 });
 
 describe("recordReviewTurnDiffAnswer", () => {
+  it.effect(
+    "shares the budget across turns and git, protects the selected turn and clears by environment",
+    () =>
+      Effect.gen(function* () {
+        const registry = AtomRegistry.make();
+        const turns = lastReviewTurnDiffsAtom(environmentId, threadId);
+        const git = lastReviewGitSectionsAtom(environmentId, "/repo");
+        const other = EnvironmentId.make("other");
+        const text = "汉".repeat(6 * 1024 * 1024);
+        const section = {
+          kind: "working-tree",
+          id: "work",
+          title: "Work",
+          baseRef: null,
+          headRef: null,
+          diff: text,
+          diffHash: "hash",
+          truncated: false,
+        } as const;
+        const stop = registry.mount(turns);
+        yield* answer(registry, { fromTurnCount: 0, toTurnCount: 1, diff: text });
+        yield* answer(registry, { fromTurnCount: 1, toTurnCount: 2, diff: text });
+        const release = watchReviewSection(registry, environmentId, { threadId, turn: 1 });
+        recordReviewGitSections(registry, environmentId, "/repo", [section]);
+        expect(Object.keys(registry.get(turns))).toEqual(["1"]);
+        expect(registry.get(git)).toHaveLength(1);
+        yield* answer(registry, { fromTurnCount: 2, toTurnCount: 3, diff: text });
+        expect(registry.get(git)).toHaveLength(0);
+        release();
+        yield* answer(registry, { fromTurnCount: 2, toTurnCount: 3, diff: text + text + "!" });
+        expect(Object.keys(registry.get(turns))).toEqual(["1"]);
+        recordReviewGitSections(registry, other, "/repo", [{ ...section, diff: "other" }]);
+        recordReviewGitSections(registry, environmentId, "/repo", [{ ...section, diff: "here" }]);
+        clearReviewSources(registry, environmentId);
+        expect(registry.get(turns)).toEqual({});
+        expect(registry.get(git)).toEqual([]);
+        expect(registry.get(lastReviewGitSectionsAtom(other, "/repo"))).toHaveLength(1);
+        clearReviewSources(registry);
+        expect(registry.get(lastReviewGitSectionsAtom(other, "/repo"))).toEqual([]);
+        stop();
+        registry.dispose();
+      }),
+  );
+
+  it.effect("protects a disconnected review from other environments until unmount", () =>
+    Effect.gen(function* () {
+      const registry = AtomRegistry.make();
+      const turns = lastReviewTurnDiffsAtom(environmentId, threadId);
+      const other = EnvironmentId.make("background");
+      const fullBudget = "x".repeat(12 * 1024 * 1024);
+      const backgroundAnswer = (turn: number) =>
+        recordReviewTurnDiffAnswer(
+          { environmentId: other, input: {} },
+          { threadId, fromTurnCount: turn - 1, toTurnCount: turn, diff: fullBudget },
+          registry,
+        );
+
+      yield* answer(registry, { fromTurnCount: 0, toTurnCount: 1, diff: "visible" });
+      // A disconnected review has no live query, only the selected section's watch.
+      const release = watchReviewSection(registry, environmentId, { threadId, turn: 1 });
+      yield* backgroundAnswer(1);
+      expect(registry.get(turns)[1]).toBe("visible");
+
+      release();
+      yield* backgroundAnswer(2);
+      expect(registry.get(turns)).toEqual({});
+      registry.dispose();
+    }),
+  );
+
   it.effect("keeps loaded turn diffs for review after their queries are gone", () =>
     Effect.gen(function* () {
       const registry = AtomRegistry.make();

@@ -121,7 +121,7 @@ export function ConnectionEnvironmentRow(props: {
             />
             <Text
               className="min-w-0 flex-shrink text-base font-t3-bold leading-snug text-foreground"
-              numberOfLines={1}
+              numberOfLines={2}
             >
               {props.environment.environmentLabel}
             </Text>
@@ -146,7 +146,7 @@ export function ConnectionEnvironmentRow(props: {
                 "text-xs",
                 hasConnectionFailure ? "text-danger-foreground" : "text-foreground-muted",
               )}
-              numberOfLines={props.expanded ? undefined : 1}
+              numberOfLines={props.expanded ? undefined : 2}
               selectable={props.expanded}
             >
               {statusLabel}

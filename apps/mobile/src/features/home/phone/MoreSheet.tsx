@@ -48,11 +48,6 @@ export function MoreSheet(props: {
       title: gt({ context: "short menu entry for issues" })`Issue`,
       onPress: go(() => selectTab("issues")),
     },
-    {
-      key: "usage",
-      title: gt({ context: "navigation tab, provider usage limits" })`Usage`,
-      onPress: go(() => selectTab("usage")),
-    },
   ];
   return (
     <PhoneSheet
@@ -60,8 +55,8 @@ export function MoreSheet(props: {
       immediateExit={props.immediateExit}
       label={gt`More`}
       onClose={props.onClose}
+      header={<SheetTitle>{gt`More`}</SheetTitle>}
     >
-      <SheetTitle>{gt`More`}</SheetTitle>
       <SheetScroll>
         <SheetList
           rows={[
@@ -78,11 +73,6 @@ export function MoreSheet(props: {
               key: "archive",
               title: gt({ context: "menu entry, archived threads" })`Archive`,
               onPress: go(() => pushSettingsPage(navigation, "SettingsArchive")),
-            },
-            {
-              key: "settings",
-              title: gt({ context: "menu entry, app settings" })`Settings`,
-              onPress: go(() => selectTab("settings")),
             },
           ]}
         />
@@ -121,10 +111,12 @@ export function FilterSheet(props: {
         context: "menu entry and sheet title, narrows the list of conversations",
       })`Filter`}
       onClose={props.onClose}
+      header={
+        <SheetTitle>{gt({
+          context: "menu entry and sheet title, narrows the list of conversations",
+        })`Filter`}</SheetTitle>
+      }
     >
-      <SheetTitle>{gt({
-        context: "menu entry and sheet title, narrows the list of conversations",
-      })`Filter`}</SheetTitle>
       <SheetScroll>
         {single.length > 0 ? <SheetList rows={single} /> : null}
         {props.items.map((group) =>

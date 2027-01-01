@@ -1,5 +1,4 @@
-import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
-import Animated, { useAnimatedStyle } from "react-native-reanimated";
+import { View } from "react-native";
 
 import { COMPOSER_BOTTOM_GUTTER } from "../ComposerSurface";
 import { usePhoneColors } from "./phoneTheme";
@@ -7,27 +6,22 @@ import { usePhoneColors } from "./phoneTheme";
 export const MESSAGE_BOX_RADIUS = 30;
 
 /**
- * Behind a floating message box, up to where its round corners end: without it the page would be
- * read in the gap over the open keyboard.
+ * Behind a floating message box, covering the bottom gap and outside its round corners while the
+ * keyboard is either collapsed or open so scrolling content never shows beneath the box.
  */
 export function BoxFooting(props: { readonly bottomInset: number }) {
   const { surface } = usePhoneColors();
-  const { progress } = useReanimatedKeyboardAnimation();
-  const shown = useAnimatedStyle(() => ({ opacity: progress.get() }));
   return (
-    <Animated.View
+    <View
       pointerEvents="none"
-      style={[
-        {
-          position: "absolute",
-          left: 0,
-          right: 0,
-          bottom: 0,
-          height: props.bottomInset + COMPOSER_BOTTOM_GUTTER + MESSAGE_BOX_RADIUS,
-          backgroundColor: surface,
-        },
-        shown,
-      ]}
+      style={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: props.bottomInset + COMPOSER_BOTTOM_GUTTER + MESSAGE_BOX_RADIUS,
+        backgroundColor: surface,
+      }}
     />
   );
 }

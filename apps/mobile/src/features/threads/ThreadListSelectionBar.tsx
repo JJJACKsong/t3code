@@ -180,7 +180,7 @@ export function useThreadListSelection(input: {
   });
 
   useSuppressAndroidHomeFab(selectionMode);
-  useHardwareBack(selectionMode && input.active && !deleting, () => {
+  useHardwareBack(selectionMode && input.active, () => {
     cancelSelection();
     return true;
   });

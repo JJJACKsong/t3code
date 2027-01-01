@@ -1,7 +1,10 @@
 import type { NavigationState } from "@react-navigation/native";
 import { createContext, use, type ReactNode } from "react";
 import { Platform } from "react-native";
-import { androidWorkspaceSettingsOpen } from "./android-workspace-tabs";
+import {
+  androidStandaloneArchiveOpen,
+  androidWorkspaceSettingsOpen,
+} from "./android-workspace-tabs";
 import { WorkspaceTabsProvider } from "./WorkspaceTabsContext";
 import { workspaceTabOf } from "./workspace-tabs-state";
 
@@ -13,6 +16,8 @@ interface AndroidWorkspaceRoot {
   readonly key: string;
   /** Settings is derived from navigation rather than kept in the tab reducer. */
   readonly settingsOpen: boolean;
+  /** SettingsArchive pushed straight from Home/More keeps the phone bottom bar without highlighting Settings. */
+  readonly standaloneArchiveOpen: boolean;
   readonly settingsRoute: NavigationState["routes"][number] | undefined;
   readonly settingsPage: string | null;
 }
@@ -30,11 +35,13 @@ export function AndroidWorkspaceTabsProvider(props: {
 }) {
   const key = props.state.key;
   const settingsOpen = Platform.OS === "android" && androidWorkspaceSettingsOpen(props.state);
+  const standaloneArchiveOpen =
+    Platform.OS === "android" && androidStandaloneArchiveOpen(props.state);
   const settingsIndex = props.state.routes.findIndex((route) => route.name === "Settings");
   const settingsRoute = settingsIndex < 0 ? undefined : props.state.routes[settingsIndex];
   const settingsPage =
     settingsIndex < 0 ? null : (props.state.routes[settingsIndex + 1]?.name ?? null);
-  const root = { key, settingsOpen, settingsRoute, settingsPage };
+  const root = { key, settingsOpen, standaloneArchiveOpen, settingsRoute, settingsPage };
   return Platform.OS === "android" ? (
     // A cold-start link lands on a page with no list selection; start on that page's list.
     <WorkspaceTabsProvider

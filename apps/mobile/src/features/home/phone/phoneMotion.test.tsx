@@ -42,6 +42,8 @@ vi.mock("react-native", () => ({
   },
   Text: ({ children }: { readonly children?: ReactNode }) => createElement("span", null, children),
   View: (props: {
+    readonly entering?: unknown;
+    readonly exiting?: unknown;
     readonly testID?: string;
     readonly className?: string;
     readonly children?: ReactNode;
@@ -66,6 +68,9 @@ vi.mock("react-native", () => ({
       {
         "data-testid": props.testID,
         "data-opacity": style.opacity === undefined ? undefined : String(style.opacity),
+        "data-ty": transforms.find((item) => "translateY" in item)?.translateY,
+        "data-enter": props.entering,
+        "data-exit": props.exiting,
         "data-tx": tx === undefined ? undefined : String(tx),
         "data-height": style.height === undefined ? undefined : String(style.height),
         "data-bg": style.backgroundColor === undefined ? undefined : String(style.backgroundColor),
@@ -95,6 +100,8 @@ vi.mock("react-native-reanimated", async () => {
   };
 
   function AnimatedView(props: {
+    readonly entering?: unknown;
+    readonly exiting?: unknown;
     readonly testID?: string;
     readonly className?: string;
     readonly children?: ReactNode;
@@ -151,7 +158,12 @@ vi.mock("react-native-reanimated", async () => {
 
   return {
     default: { View: AnimatedView },
-    Easing: { cubic: "cubic", out: (fn: unknown) => fn },
+    Easing: { cubic: "cubic", out: (fn: unknown) => fn, bezier: () => "bezier" },
+    LinearTransition: {
+      springify: () => ({ mass: () => ({ stiffness: () => ({ damping: () => "reflow" }) }) }),
+    },
+    FadeInDown: { duration: () => ({ reduceMotion: () => "enter" }) },
+    FadeOutDown: { duration: () => ({ reduceMotion: () => "exit" }) },
     FadeIn: {
       duration: () => ({ reduceMotion: () => undefined }),
       delay: () => ({ duration: () => ({ reduceMotion: () => undefined }) }),
@@ -232,6 +244,8 @@ vi.mock("../../layout/workspace-content-width", () => ({
   useWorkspaceSettledContentWidth: () => 360,
 }));
 vi.mock("../../../components/phone/phoneTheme", () => ({
+  COLLAPSE_SPRING: {},
+  DISMISS_SPRING: {},
   FAST_SPRING: { kind: "fast" },
   SLOW_SPRING: { kind: "slow" },
 }));
@@ -360,6 +374,10 @@ vi.mock("../../../state/usage", () => ({
     };
   },
 }));
+vi.mock("../../layout/workspace/WorkspaceTabsContext", async () => {
+  const { createContext } = await import("react");
+  return { WorkspaceTabsContext: createContext(null) };
+});
 vi.mock("../../usage/ChatGptUsageSummary", () => ({ ChatGptUsageSummary: () => null }));
 vi.mock("../../usage/UsageAccessCard", () => ({ UsageAccessCard: () => null }));
 vi.mock("../../usage/phone/PhoneUsageStates", () => ({
@@ -385,6 +403,12 @@ vi.mock("../../usage/UsageLimitsPooled", () => ({
   UsageLimitsSection: () => createElement("div", { "data-testid": "limits-body" }, "Limits body"),
 }));
 
+vi.mock("../../threads/floating-working-control", () => ({ CONTROL_OVERLAY_OFFSET: 48 }));
+vi.mock("../../../components/phone/PhoneSnackbar", () => ({ PhoneSnackbar: () => null }));
+vi.mock("../../../components/phone/PhoneText", () => ({ PhoneText: () => null }));
+vi.mock("../../../components/phone/PressMorph", () => ({ PressMorph: () => null }));
+vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+import { LiftedOverlay } from "../../threads/phone/OverMessageBox";
 import { WorkspaceTabPanes } from "../../layout/workspace/WorkspaceTabPanes";
 import { UsageDailyChart } from "../../usage/UsageDailyChart";
 import { UsageRouteScreen } from "../../usage/UsageRouteScreen";
@@ -416,6 +440,26 @@ afterEach(async () => {
 });
 
 const render = (node: ReactNode) => act(async () => root.render(node));
+
+it("keeps room jump motion off the composer lift and disables it at runtime", async () => {
+  const view = () => (
+    <LiftedOverlay lift={{ value: 64 } as never}>
+      <span>Jump</span>
+    </LiftedOverlay>
+  );
+  await render(view());
+  const inner = container.querySelector("span")!.parentElement!;
+  expect(inner.parentElement!.dataset.ty).toBe("-64");
+  expect(inner.parentElement!.dataset.enter).toBeUndefined();
+  expect(inner.dataset.ty).toBeUndefined();
+  expect(inner.dataset.enter).toBe("enter");
+  expect(inner.dataset.exit).toBe("exit");
+  mocks.reduceMotion = true;
+  await render(view());
+  expect(inner.dataset.enter).toBeUndefined();
+  expect(inner.dataset.exit).toBeUndefined();
+  expect(inner.parentElement!.dataset.ty).toBe("-64");
+});
 
 it("WorkspaceTabPanes slides full measured width, isolates hidden panes, settles A->B->A, and never replays on animate toggle", async () => {
   vi.useFakeTimers();
@@ -454,8 +498,8 @@ it("WorkspaceTabPanes slides full measured width, isolates hidden panes, settles
   mocks.timingCalls.length = 0;
   await render(view("usage"));
   expect(mocks.sharedWrites.some((write) => write.value === 390)).toBe(true);
-  expect(mocks.timingCalls).toContainEqual({ target: 0, duration: 220 });
-  expect(mocks.timingCalls).toContainEqual({ target: -390, duration: 220 });
+  expect(mocks.timingCalls).toContainEqual({ target: 0, duration: 240 });
+  expect(mocks.timingCalls).toContainEqual({ target: -390, duration: 240 });
   expect(paneOf("usage").getAttribute("data-opacity")).toBe("1");
   expect(paneOf("usage").getAttribute("data-z")).toBe("2");
   expect(paneOf("usage").getAttribute("data-pointer")).toBe("auto");
@@ -470,14 +514,14 @@ it("WorkspaceTabPanes slides full measured width, isolates hidden panes, settles
   await render(view("threads"));
   expect(container.querySelector('[data-testid="list-a"]')).toBe(listADom);
   expect(mountsA).toBe(1);
-  expect(mocks.timingCalls).toContainEqual({ target: 0, duration: 220 });
-  expect(mocks.timingCalls).toContainEqual({ target: 390, duration: 220 });
+  expect(mocks.timingCalls).toContainEqual({ target: 0, duration: 240 });
+  expect(mocks.timingCalls).toContainEqual({ target: 390, duration: 240 });
   expect(paneOf("a").getAttribute("data-z")).toBe("2");
   expect(paneOf("a").getAttribute("data-pointer")).toBe("auto");
   expect(paneOf("usage").getAttribute("data-z")).toBe("1");
   expect(paneOf("usage").getAttribute("data-pointer")).toBe("none");
 
-  await act(async () => vi.advanceTimersByTime(250));
+  await act(async () => vi.advanceTimersByTime(270));
   expect(paneOf("usage").getAttribute("data-opacity")).toBe("0");
   expect(paneOf("usage").getAttribute("data-z")).toBe("0");
   expect(paneOf("usage").getAttribute("data-pointer")).toBe("none");
@@ -502,6 +546,19 @@ it("WorkspaceTabPanes slides full measured width, isolates hidden panes, settles
   mocks.reduceMotion = false;
   await render(view("usage"));
   expect(mocks.timingCalls).toEqual([]);
+
+  await render(view("threads"));
+  mocks.sharedWrites.length = 0;
+  await render(view("issues"));
+  const outgoing = mocks.sharedWrites.findIndex(
+    ({ value }) =>
+      typeof value === "object" && value !== null && "__target" in value && value.__target === -390,
+  );
+  expect(mocks.sharedWrites.slice(outgoing - 2, outgoing).map((write) => write.value)).toEqual([
+    0, 1,
+  ]);
+  expect(paneOf("usage").dataset.opacity).toBe("0");
+  expect(paneOf("issues").dataset.pointer).toBe("auto");
 });
 
 it("EnvironmentPager keeps page visible on blocked and same-batch A->B->A swipes", async () => {

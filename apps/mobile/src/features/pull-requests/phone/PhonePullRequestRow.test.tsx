@@ -36,12 +36,18 @@ vi.mock("../../../components/phone/PhoneRow", () => ({
   PhoneRow: (props: {
     overline?: string;
     title: string;
+    titleLines?: number;
     detail?: string;
+    detailLines?: number;
     accessibilityLabel?: string;
   }) =>
     createElement(
       "article",
-      { "aria-label": props.accessibilityLabel },
+      {
+        "aria-label": props.accessibilityLabel,
+        "data-title-lines": props.titleLines ?? "",
+        "data-detail-lines": props.detailLines ?? "",
+      },
       createElement("h3", null, props.title),
       createElement("p", null, props.detail),
     ),
@@ -130,6 +136,9 @@ it("surfaces Waiting for your review when CI, failure, conflict, or draft masks 
   expect(await renderPr({ checksState: "pending", viewerReviewRequested: true })).toBe(
     "Checks are still running · Waiting for your review",
   );
+  const article = container.querySelector("article");
+  expect(article?.getAttribute("data-title-lines")).toBe("2");
+  expect(article?.getAttribute("data-detail-lines")).toBe("2");
   expect(await renderPr({ checksState: "failing", viewerReviewRequested: true })).toBe(
     "A check didn't pass · Waiting for your review",
   );

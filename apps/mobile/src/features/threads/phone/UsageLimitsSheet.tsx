@@ -23,8 +23,12 @@ export function UsageLimitsSheet(props: {
   if (props.report !== null && props.report.createdAt !== last?.createdAt) setLast(props.report);
   const title = gt`Usage limits`;
   return (
-    <PhoneSheetWindow open={props.report !== null} label={title} onClose={props.onClose}>
-      <SheetTitle>{title}</SheetTitle>
+    <PhoneSheetWindow
+      open={props.report !== null}
+      label={title}
+      onClose={props.onClose}
+      header={<SheetTitle>{title}</SheetTitle>}
+    >
       <SheetScroll>
         {last ? (
           <View style={{ borderRadius: 22, overflow: "hidden", backgroundColor: colors.card }}>

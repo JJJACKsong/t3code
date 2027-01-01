@@ -1731,7 +1731,7 @@ function EnvironmentTasks({
               }}
               className="min-w-0 flex-1 gap-1 active:opacity-70"
             >
-              <Text textRole="body" className="text-foreground" numberOfLines={1}>
+              <Text textRole="body" className="text-foreground" numberOfLines={2}>
                 {task.title}
               </Text>
               <Text className="text-sm text-foreground-muted" numberOfLines={2}>
@@ -1849,15 +1849,13 @@ function ScheduledTaskTemplates({
           }
         >
           <View className="min-w-0 flex-1 gap-1">
-            <Text textRole="body" className="text-foreground" numberOfLines={1}>
+            <Text textRole="body" className="text-foreground" numberOfLines={2}>
               {m(template.title)}
             </Text>
             <Text className="text-sm text-foreground-muted" numberOfLines={2}>
               {m(template.description)}
             </Text>
-            <Text className="text-sm text-foreground-muted" numberOfLines={1}>
-              {m(template.badge)}
-            </Text>
+            <Text className="text-sm text-foreground-muted">{m(template.badge)}</Text>
           </View>
           <Button
             label={gt`Use template`}

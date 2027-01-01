@@ -56,7 +56,9 @@ export function ArchiveRow(props: {
       onPress={props.onPress}
       leading={props.room ? <RoomMark people={props.room.people} /> : undefined}
       title={props.title}
+      titleLines={2}
       detail={props.detail}
+      detailLines={2}
       first={props.first}
       last={props.last}
       trailing={

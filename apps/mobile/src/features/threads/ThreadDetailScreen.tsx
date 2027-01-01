@@ -14,6 +14,7 @@ import { watchShownPage } from "./threadForkNavigation";
 import { useForkFromRun } from "./useForkFromRun";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
+import { workspaceDetailIsBelow } from "../layout/workspace/workspace-detail-selection";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
   isAtomCommandInterrupted,
@@ -672,13 +673,12 @@ function ThreadDetailBody(
   const openRoom = () => {
     if (!room) return;
     Keyboard.dismiss();
-    navigation.dispatch(
-      StackActions.push("RoomChat", {
-        environmentId: props.environmentId,
-        roomId: room.id,
-        title: room.title,
-      }),
-    );
+    const params = { environmentId: props.environmentId, roomId: room.id, title: room.title };
+    if (workspaceDetailIsBelow(navigation.getState(), { name: "RoomChat", params })) {
+      navigation.goBack();
+    } else {
+      navigation.dispatch(StackActions.push("RoomChat", params));
+    }
   };
   const deviceSupportEnabled =
     !props.draftMode && props.serverConfig?.settings.enableDeviceSupport === true;
@@ -843,6 +843,7 @@ function ThreadDetailBody(
   };
   const [anchorMessageId, setAnchorMessageId] = useState<MessageId | null>(null);
   const [isAtEnd, setIsAtEnd] = useState(true);
+  const [awayFromEnd, setAwayFromEnd] = useState(false);
   const [footerShows, setFooterShows] = useState(true);
   const userScrollVersionRef = useRef(0);
   const [sendingWithKeyboard, setSendingWithKeyboard] = useState(false);
@@ -2097,7 +2098,7 @@ function ThreadDetailBody(
   const showScrollToEndButton =
     !props.draftMode &&
     contentPresentationKind === "ready" &&
-    !isAtEnd &&
+    awayFromEnd &&
     !(phone && askEntry !== null && footerShows);
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
@@ -2368,9 +2369,10 @@ function ThreadDetailBody(
     layoutVariant,
     usesAutomaticContentInsets: props.usesAutomaticContentInsets,
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
-    onIsAtEndChange: (atEnd: boolean, shows: boolean) => {
+    onIsAtEndChange: (atEnd: boolean, shows: boolean, away?: boolean) => {
       setIsAtEnd(atEnd);
       setFooterShows(shows);
+      setAwayFromEnd(away ?? !atEnd);
     },
     onUserScroll: () => {
       userScrollVersionRef.current += 1;

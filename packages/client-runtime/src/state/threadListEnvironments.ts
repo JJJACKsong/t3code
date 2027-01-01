@@ -12,16 +12,27 @@ export type ThreadListProvider = Pick<
   "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "iconUrl"
 > & {
   /** Distinct registry agents have distinct logos; local agents share one fallback glyph. */
+  readonly source?: "local" | undefined;
   readonly acpRegistryAgentId?: string | undefined;
 };
 
-function acpRegistryAgentIdFor(config: ServerConfig, provider: ServerProvider) {
-  if (provider.driver !== "acpRegistry") return undefined;
-  const instanceConfig = config.settings.providerInstances?.[provider.instanceId]?.config;
-  if (instanceConfig === null || typeof instanceConfig !== "object") return undefined;
-  if ("source" in instanceConfig && instanceConfig.source === "local") return undefined;
-  const agentId = "agentId" in instanceConfig ? instanceConfig.agentId : undefined;
-  return typeof agentId === "string" ? agentId.trim() || undefined : undefined;
+function acpIdentity(config: ServerConfig, provider: ServerProvider) {
+  if (provider.driver !== "acpRegistry") return {};
+  const instance = config.settings.providerInstances?.[provider.instanceId]?.config;
+  if (instance === null || typeof instance !== "object") return {};
+  if ("source" in instance && instance.source === "local") return { source: "local" as const };
+  const id = "agentId" in instance ? instance.agentId : undefined;
+  return { acpRegistryAgentId: typeof id === "string" ? id.trim() || undefined : undefined };
+}
+
+export function indexThreadListProviders(
+  environments: ReadonlyMap<EnvironmentId, ReadonlyArray<ThreadListProvider>>,
+) {
+  const index = new Map<EnvironmentId, ReadonlyMap<string, ThreadListProvider>>();
+  for (const [id, providers] of environments) {
+    index.set(id, new Map(providers.map((provider) => [provider.instanceId, provider])));
+  }
+  return index;
 }
 
 interface ListEnvironment {
@@ -48,6 +59,7 @@ function sameProviders(
         provider.displayName === other.displayName &&
         provider.accentColor === other.accentColor &&
         provider.iconUrl === other.iconUrl &&
+        provider.source === other.source &&
         provider.acpRegistryAgentId === other.acpRegistryAgentId
       );
     })
@@ -100,7 +112,7 @@ function selectEnvironment(
     displayName: provider.displayName,
     accentColor: provider.accentColor,
     iconUrl: provider.iconUrl,
-    acpRegistryAgentId: acpRegistryAgentIdFor(config, provider),
+    ...acpIdentity(config, provider),
   }));
   const providers =
     prior !== undefined && sameProviders(prior.providers, selectedProviders)

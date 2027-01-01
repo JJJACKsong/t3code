@@ -22,20 +22,31 @@ export const RESIZE = transition(FAST_SPRING);
 const APPEAR = FadeIn.duration(160);
 
 /** How a block appears: its own way or a short fade, and at once when the system asks for less motion. */
-export function useEntering(entering?: EntryExitAnimationFunction) {
-  return useReduceMotionEnabled() ? undefined : (entering ?? APPEAR);
+export function useEntering(entering?: false | EntryExitAnimationFunction) {
+  return usePhoneMotion(entering).entering;
 }
 
-const TAB_SHIFT = 44;
-const TAB_STAGGER_MS = 26;
+export function usePhoneMotion(entering?: false | EntryExitAnimationFunction) {
+  const reduceMotion = useReduceMotionEnabled();
+  return {
+    reduceMotion,
+    entering: reduceMotion || entering === false ? undefined : (entering ?? APPEAR),
+    reflow: reduceMotion ? undefined : REFLOW,
+    collapse: reduceMotion ? undefined : collapse,
+  };
+}
+
+const TAB_SHIFT = 24;
+const TAB_STAGGER_MS = 16;
+const TAB_MAX_STAGGER_STEPS = 6;
 
 /** Content of a tab sliding in from the side it lies on, one block after another. */
 export function slideIn(direction: 1 | -1, index: number): EntryExitAnimationFunction {
   return () => {
     "worklet";
-    const delay = Math.min(index, 12) * TAB_STAGGER_MS;
+    const delay = Math.min(index, TAB_MAX_STAGGER_STEPS) * TAB_STAGGER_MS;
     return {
-      initialValues: { opacity: 0, transform: [{ translateX: direction * TAB_SHIFT }] },
+      initialValues: { opacity: 0.25, transform: [{ translateX: direction * TAB_SHIFT }] },
       animations: {
         opacity: withDelay(delay, withSpring(1, SLOW_SPRING)),
         transform: [{ translateX: withDelay(delay, withSpring(0, SLOW_SPRING)) }],

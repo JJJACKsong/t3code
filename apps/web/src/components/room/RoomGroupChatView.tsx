@@ -41,7 +41,8 @@ import {
   ROOM_READ_DELAY_MS,
   roomDayBreaks,
   roomEntryCompositeKey,
-  roomLinkCards,
+  createRoomLinkCardsSelector,
+  roomLinkThreadIds,
   type RoomLinkCard,
   roomReplyFor,
   type RoomReply,
@@ -539,7 +540,10 @@ function RoomConversation(props: RoomGroupChatProps) {
   const unconfirmedHandles = extractUnconfirmedHandles({
     unconfirmedHandles: [...(props.unconfirmedHandles ?? []), ...storedUnconfirmed],
   });
-  const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const shells = useAtomValue(
+    environmentThreadShells.roomLinkThreadsAtom(roomLinkThreadIds(history.items)),
+  );
+  const [selectCards] = useState(createRoomLinkCardsSelector);
   const messages = useMessages();
   // oxlint-disable-next-line t3code/no-manual-memo -- keep the full history scan independent of composer and scroll updates
   const cards = useMemo(() => {
@@ -567,8 +571,8 @@ function RoomConversation(props: RoomGroupChatProps) {
         });
       }
     }
-    return roomLinkCards(environmentId, history.items, detail.seats, shells, boardTasks, messages);
-  }, [environmentId, history.items, detail.seats, shells, boardSnapshots, messages]);
+    return selectCards(environmentId, history.items, detail.seats, shells, boardTasks, messages);
+  }, [environmentId, history.items, detail.seats, shells, boardSnapshots, messages, selectCards]);
   const now = useNowMinuteMs();
   // oxlint-disable-next-line t3code/no-manual-memo -- group the original history independently of live reply substitutions
   const days = useMemo(() => roomDayBreaks(history.items, new Date(now)), [history.items, now]);

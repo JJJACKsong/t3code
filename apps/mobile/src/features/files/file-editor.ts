@@ -1,21 +1,30 @@
 import { filePreviewKind } from "@t3tools/shared/filePreview";
+import {
+  applyMarkdownWritingAction as applyMarkdownAction,
+  computeManuscriptStats,
+} from "@t3tools/shared/markdownWriting";
 
 import { isMarkdownPreviewFile, isSvgImagePreviewFile } from "./filePath";
 
-export type MarkdownActionId =
-  | "heading"
-  | "bold"
-  | "italic"
-  | "list"
-  | "todo"
-  | "quote"
-  | "code"
-  | "divider";
+export { applyMarkdownAction, computeManuscriptStats };
+export {
+  applySmartMarkdownNewline,
+  canRedoWritingHistory,
+  canUndoWritingHistory,
+  createWritingHistory,
+  extractMarkdownHeadings,
+  findActiveHeadingIndex,
+  findMarkdownMatches,
+  pushWritingHistory,
+  redoWritingHistory,
+  replaceAllMarkdownMatches,
+  replaceMarkdownMatch,
+  undoWritingHistory,
+  type WritingHistoryState,
+} from "@t3tools/shared/markdownWriting";
 
-export interface TextSelection {
-  readonly start: number;
-  readonly end: number;
-}
+export type MarkdownActionId = Parameters<typeof applyMarkdownAction>[2];
+export type TextSelection = Parameters<typeof applyMarkdownAction>[1];
 
 export interface DocumentStats {
   readonly words: number;
@@ -82,135 +91,8 @@ export function canEditWorkspaceFile(input: {
 }
 
 export function computeDocumentStats(contents: string): DocumentStats {
-  const characters = contents.length;
-  const lines = contents.length === 0 ? 1 : contents.split(/\r\n|\r|\n/).length;
-  const matches = contents.match(
-    /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[A-Za-z0-9_'-]+/gu,
-  );
-  return {
-    words: matches?.length ?? 0,
-    characters,
-    lines,
-  };
-}
-
-function clampSelection(text: string, selection: TextSelection): TextSelection {
-  const max = text.length;
-  const start = Math.max(0, Math.min(max, selection.start));
-  const end = Math.max(0, Math.min(max, selection.end));
-  return start <= end ? { start, end } : { start: end, end: start };
-}
-
-function wrapInlineSelection(
-  text: string,
-  selection: TextSelection,
-  prefix: string,
-  suffix: string,
-): { readonly text: string; readonly selection: TextSelection } {
-  const { start, end } = clampSelection(text, selection);
-  const selected = text.slice(start, end);
-  const nextText = `${text.slice(0, start)}${prefix}${selected}${suffix}${text.slice(end)}`;
-  if (start === end) {
-    const cursor = start + prefix.length;
-    return { text: nextText, selection: { start: cursor, end: cursor } };
-  }
-  return {
-    text: nextText,
-    selection: {
-      start: start + prefix.length,
-      end: end + prefix.length,
-    },
-  };
-}
-
-function applyLinePrefix(
-  text: string,
-  selection: TextSelection,
-  prefix: string,
-  cycleHeading = false,
-): { readonly text: string; readonly selection: TextSelection } {
-  const { start, end } = clampSelection(text, selection);
-  const lineStart = text.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
-  const effectiveEnd = end > start && text[end - 1] === "\n" ? end - 1 : end;
-  const nextNewline = text.indexOf("\n", effectiveEnd);
-  const blockEnd = nextNewline === -1 ? text.length : nextNewline;
-  const block = text.slice(lineStart, blockEnd);
-  const lines = block.split("\n");
-
-  let firstLineDelta = 0;
-  let totalDelta = 0;
-  const transformed = lines.map((line, index) => {
-    let nextLine: string;
-    if (cycleHeading) {
-      if (line.startsWith("### ")) {
-        nextLine = line.slice(4);
-      } else if (line.startsWith("## ")) {
-        nextLine = `### ${line.slice(3)}`;
-      } else if (line.startsWith("# ")) {
-        nextLine = `## ${line.slice(2)}`;
-      } else {
-        nextLine = `# ${line}`;
-      }
-    } else {
-      nextLine = `${prefix}${line}`;
-    }
-    const delta = nextLine.length - line.length;
-    if (index === 0) {
-      firstLineDelta = delta;
-    }
-    totalDelta += delta;
-    return nextLine;
-  });
-
-  const nextText = `${text.slice(0, lineStart)}${transformed.join("\n")}${text.slice(blockEnd)}`;
-  return {
-    text: nextText,
-    selection: {
-      start: Math.max(lineStart, start + firstLineDelta),
-      end: Math.max(lineStart, end + totalDelta),
-    },
-  };
-}
-
-function insertDivider(
-  text: string,
-  selection: TextSelection,
-): { readonly text: string; readonly selection: TextSelection } {
-  const { start, end } = clampSelection(text, selection);
-  const atLineStart = start === 0 || text[start - 1] === "\n";
-  const prefix = atLineStart ? "" : "\n";
-  const snippet = `${prefix}---\n`;
-  const nextText = `${text.slice(0, start)}${snippet}${text.slice(end)}`;
-  const cursor = start + snippet.length;
-  return {
-    text: nextText,
-    selection: { start: cursor, end: cursor },
-  };
-}
-
-export function applyMarkdownAction(
-  text: string,
-  selection: TextSelection,
-  action: MarkdownActionId,
-): { readonly text: string; readonly selection: TextSelection } {
-  switch (action) {
-    case "heading":
-      return applyLinePrefix(text, selection, "# ", true);
-    case "bold":
-      return wrapInlineSelection(text, selection, "**", "**");
-    case "italic":
-      return wrapInlineSelection(text, selection, "*", "*");
-    case "code":
-      return wrapInlineSelection(text, selection, "`", "`");
-    case "list":
-      return applyLinePrefix(text, selection, "- ");
-    case "todo":
-      return applyLinePrefix(text, selection, "- [ ] ");
-    case "quote":
-      return applyLinePrefix(text, selection, "> ");
-    case "divider":
-      return insertDivider(text, selection);
-  }
+  const { words, characters, lines } = computeManuscriptStats(contents);
+  return { words, characters, lines };
 }
 
 export type FileSaveConflictChoice = "cancel" | "reload" | "overwrite";

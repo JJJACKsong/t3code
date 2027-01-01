@@ -41,7 +41,7 @@ export function ThreadUndoNotice(props: {
 }) {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
-  // A phone's own tab bar floats too, whatever the navigation style says.
+  // Android phones always use the docked bottom bar with the standalone FAB.
   const phone = useAndroidPhone();
   const notice = useThreadUndoNotice();
   const insets = useSafeAreaInsets();
@@ -98,7 +98,7 @@ export function ThreadUndoNotice(props: {
               columnMetrics?.safeArea.bottom ?? 0,
               (workspace?.bottomClearance ?? 0) - workspacePadding,
             ) + 8
-      : (floatingTabsEnabled || phone) && keyboardHeight === 0
+      : floatingTabsEnabled && !phone && keyboardHeight === 0
         ? Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
         : Math.max(insets.bottom, fabTop ?? 0) + 12;
   const reportClearance = (measuredHeight?: number) => {

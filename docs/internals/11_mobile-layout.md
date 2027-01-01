@@ -53,8 +53,11 @@ is told by its screen ([`useAndroidPhone`](../../apps/mobile/src/features/layout
 never by a narrow window: a tablet in split screen has one too. Both homes draw from the
 same list source and row hooks, and what waits, runs and finished comes from
 [`home-overview`](../../packages/client-runtime/src/home-overview.ts), so change behavior there
-rather than in one screen. The phone has no app-wide bottom bar: pull requests, issues, usage and
-Settings open from Home and must offer Back.
+rather than in one screen. Android phones use the docked full-width native bottom bar (Reminders,
+Chats, Usage and Settings) with a standalone compose FAB across all four tabs, including Settings
+subpages; the taskboard opens from the header button in `PhoneHeader` and returns to the Reminders
+or Chats view it was opened from. Pull requests, issues, project folders, filters and archive live
+in the More sheet.
 
 ## Traps
 

@@ -68,6 +68,7 @@ import { cn } from "../../lib/cn";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
+import { WorkspaceTabsContext } from "../layout/workspace/WorkspaceTabsContext";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -161,6 +162,7 @@ function UsageScreen(props: {
   const phone = useAndroidPhone();
   const reduceMotion = useReduceMotionEnabled();
   const insets = useSafeAreaInsets();
+  const workspace = use(WorkspaceTabsContext);
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
@@ -387,7 +389,10 @@ function UsageScreen(props: {
           className="flex-1"
           contentContainerClassName={phone ? undefined : "px-5 pt-4"}
           contentContainerStyle={{
-            paddingBottom: Math.max(insets.bottom, 18) + 18,
+            paddingBottom:
+              props.workspace && phone && workspace
+                ? Math.max(insets.bottom + 18, workspace.bottomClearance)
+                : Math.max(insets.bottom, 18) + 18,
             ...(phone ? { paddingHorizontal: 16 } : null),
           }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}

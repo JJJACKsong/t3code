@@ -7,6 +7,7 @@ import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
 } from "@t3tools/client-runtime/state/presentation";
+import { indexThreadListProviders } from "@t3tools/client-runtime/state/thread-list-environments";
 import { createMcpFailuresAtom } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
@@ -32,6 +33,11 @@ export const { connectedEnvironmentIdsAtom, identitiesAtom: environmentIdentitie
 export const threadListEnvironmentsAtom = createThreadListEnvironmentsAtom(
   environmentServerConfigsAtom,
   connectedEnvironmentIdsAtom,
+);
+
+export const threadProviderIndexAtom = threadListEnvironmentsAtom.pipe(
+  Atom.map((environments) => environments.providersByEnvironmentId),
+  Atom.map(indexThreadListProviders),
 );
 
 const EMPTY_ENVIRONMENT_PRESENTATION_ATOM = Atom.make<EnvironmentPresentation | null>(null).pipe(

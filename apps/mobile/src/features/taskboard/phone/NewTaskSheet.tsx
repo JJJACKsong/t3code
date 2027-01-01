@@ -37,8 +37,13 @@ export function NewTaskSheet(props: {
   const machine = board?.label ?? "";
   const title = gt`Write down a task`;
   return (
-    <PhoneSheetWindow open={props.open} label={title} closesKeyboard onClose={props.onClose}>
-      <SheetTitle>{title}</SheetTitle>
+    <PhoneSheetWindow
+      open={props.open}
+      label={title}
+      closesKeyboard
+      onClose={props.onClose}
+      header={<SheetTitle>{title}</SheetTitle>}
+    >
       <PhoneTextArea
         autoFocus
         editable={!locked}
