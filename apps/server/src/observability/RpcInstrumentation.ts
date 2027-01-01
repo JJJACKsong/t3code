@@ -20,6 +20,7 @@ const RPC_AGGREGATES = {
   ) as Record<(typeof CANVAS_WS_METHODS)[keyof typeof CANVAS_WS_METHODS], "canvas">),
   [WS_METHODS.taskboardSubscribe]: "taskboard",
   [WS_METHODS.taskboardList]: "taskboard",
+  [WS_METHODS.taskboardActivity]: "taskboard",
   [WS_METHODS.taskboardGet]: "taskboard",
   [WS_METHODS.taskboardCreate]: "taskboard",
   [WS_METHODS.taskboardUpdate]: "taskboard",

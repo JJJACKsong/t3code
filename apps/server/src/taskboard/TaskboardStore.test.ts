@@ -515,3 +515,117 @@ it.effect(
       }),
     ),
 );
+
+it.effect(
+  "migrates legacy task_events without signal column and paginates activity highlights",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const tmpDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-taskboard-migrate-" });
+      const dbPath = `${tmpDir}/taskboard.sqlite`;
+
+      // Seed a legacy schema without `task_events.signal`.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`;
+        yield* sql`INSERT INTO meta (key, value) VALUES ('revision', '1')`;
+        yield* sql`
+        CREATE TABLE tasks (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL,
+          repo TEXT NOT NULL DEFAULT '',
+          project_id TEXT NOT NULL DEFAULT '',
+          park_reason TEXT NOT NULL DEFAULT '',
+          next_step TEXT NOT NULL DEFAULT '',
+          current_thread_id TEXT NOT NULL DEFAULT '',
+          current_thread_title TEXT NOT NULL DEFAULT '',
+          close_summary TEXT NOT NULL DEFAULT '',
+          pr_url TEXT NOT NULL DEFAULT '',
+          close_commit TEXT NOT NULL DEFAULT '',
+          closed_thread_id TEXT NOT NULL DEFAULT '',
+          sort_order REAL NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          closed_at TEXT
+        )
+      `;
+        yield* sql`
+        CREATE TABLE task_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          actor TEXT NOT NULL,
+          thread_id TEXT NOT NULL DEFAULT '',
+          thread_title TEXT NOT NULL DEFAULT '',
+          env_id TEXT NOT NULL DEFAULT '',
+          repo TEXT NOT NULL DEFAULT '',
+          commit_sha TEXT NOT NULL DEFAULT '',
+          pr_url TEXT NOT NULL DEFAULT '',
+          message TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL
+        )
+      `;
+        yield* sql`
+        INSERT INTO tasks (title, status, sort_order, created_at, updated_at)
+        VALUES ('Legacy task', 'doing', 1, '2026-12-24T01:00:00.000Z', '2026-12-24T01:00:00.000Z')
+      `;
+        yield* sql`
+        INSERT INTO task_events (task_id, kind, actor, message, created_at)
+        VALUES (1, 'created', 'user', 'legacy create', '2026-12-24T01:00:00.000Z')
+      `;
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+      // Open migrated store on the copy.
+      yield* Effect.gen(function* () {
+        const store = yield* Store.TaskboardStore;
+        const legacy = yield* store.get({ id: 1 });
+        expect(legacy.events[0]?.signal).toBeNull();
+
+        yield* store.mutate({
+          kind: "note",
+          input: { id: 1, message: "plain note ignored in highlights" },
+        });
+        yield* store.mutate({
+          kind: "note",
+          input: { id: 1, message: "shipped to prod", signal: "shipped" },
+        });
+        yield* store.mutate({
+          kind: "note",
+          input: { id: 1, message: "need decision", signal: "decision_needed" },
+        });
+
+        const page1 = yield* store.activity({ limit: 2, highlightsOnly: true });
+        expect(
+          page1.items.map((i) => ({ kind: i.kind, signal: i.signal, message: i.message })),
+        ).toEqual([
+          { kind: "note", signal: "decision_needed", message: "need decision" },
+          { kind: "note", signal: "shipped", message: "shipped to prod" },
+        ]);
+        expect(page1.hasMore).toBe(true);
+        expect(page1.nextBeforeId).not.toBeNull();
+
+        const page2 = yield* store.activity({
+          limit: 2,
+          beforeId: page1.nextBeforeId!,
+          highlightsOnly: true,
+        });
+        expect(page2.items.map((i) => i.kind)).toEqual(["created"]);
+        expect(page2.hasMore).toBe(false);
+
+        const allEvents = yield* store.activity({ limit: 10, highlightsOnly: false });
+        expect(allEvents.items.length).toBe(4);
+      }).pipe(Effect.provide(Store.layerFromPath(dbPath)));
+
+      // Rollback compatibility check: older reader selecting only legacy columns still works cleanly.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const rows = yield* sql<{ id: number; kind: string; message: string }>`
+        SELECT id, kind, message FROM task_events ORDER BY id ASC
+      `;
+        expect(rows[0]).toMatchObject({ id: 1, kind: "created", message: "legacy create" });
+        expect(rows.length).toBe(4);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);

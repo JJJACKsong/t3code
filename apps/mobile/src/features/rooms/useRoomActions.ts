@@ -12,7 +12,11 @@ import * as Dialog from "../../components/ui/Dialog";
 import { roomsEnvironment } from "../../state/rooms";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSetRoomArchived } from "./useSetRoomArchived";
-import { countOwnerUnreadSummaries, selectTurnSummaryCards } from "./roomInboxModel";
+import {
+  buildLeadSummaryFilter,
+  countOwnerUnreadSummaries,
+  selectTurnSummaryCards,
+} from "./roomInboxModel";
 
 /** What can be done with a room as a whole, one thing at a time. */
 export function useRoomActions(props: {
@@ -33,7 +37,10 @@ export function useRoomActions(props: {
   const [running, setBusy] = useState(false);
   const busy = running || props.blocked;
   const room = detail?.room ?? props.archivedRoom?.room ?? null;
-  const summaryCards = detail !== null ? selectTurnSummaryCards(detail.entries, 50) : [];
+  const summaryCards =
+    detail !== null
+      ? selectTurnSummaryCards(detail.entries, 50, buildLeadSummaryFilter(detail))
+      : [];
   const unreadCount =
     detail !== null ? countOwnerUnreadSummaries(summaryCards, detail.room.ownerLastReadSeq) : 0;
 

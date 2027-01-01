@@ -188,7 +188,7 @@ export function TaskboardListRow(props: {
             ) : null}
           </View>
 
-          {task.repo.trim() || summary ? (
+          {task.repo.trim() || task.nextStep.trim() || summary ? (
             <View className="flex-row items-center gap-1.5">
               {task.repo.trim() ? (
                 <View className="max-w-[110px] shrink-0 rounded bg-subtle px-1.5 py-0.5">
@@ -214,6 +214,11 @@ export function TaskboardListRow(props: {
                 >
                   {summary.text}
                 </Text>
+              ) : task.nextStep.trim() ? (
+                <Text
+                  numberOfLines={1}
+                  className="min-w-0 shrink text-[12px] leading-[16px] text-foreground-muted"
+                >{gt`Next: ${{ step: task.nextStep.trim() }}`}</Text>
               ) : null}
             </View>
           ) : null}

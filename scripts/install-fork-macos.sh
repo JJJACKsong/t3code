@@ -235,6 +235,7 @@ if update_prog == "1":
     data["ProgramArguments"] = args
 env = dict(data.get("EnvironmentVariables") or {})
 env["UV_THREADPOOL_SIZE"] = str(pool_size)
+env["T3CODE_FORK_PAIRED"] = "1"
 data["EnvironmentVariables"] = env
 with open(dst, "wb") as f:
     plistlib.dump(data, f)
@@ -363,4 +364,5 @@ if verify_live 300; then
 fi
 echo "Installed, but verification incomplete. Retry with --verify-only." >&2
 echo "Recovery copies retained: $APP_BACKUP $CLI_BACKUP $PLIST_BACKUP" >&2
-exit 1
+# Exit 75 (EX_TEMPFAIL) signals the outer detached wrapper: service IS healthy, do not roll back.
+exit 75

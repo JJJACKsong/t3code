@@ -18,6 +18,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { msg, T, useGT, Var, useMessages } from "gt-react";
 import {
   CheckCircle2Icon,
+  ClockIcon,
   FolderGit2Icon,
   KanbanSquareIcon,
   NetworkIcon,
@@ -63,6 +64,7 @@ import { useConnectedEnvironmentIds, useEnvironments } from "~/state/environment
 import { peerLinkListsAtom, usePeerLinkHosts } from "~/state/peerLinks";
 import { useDebouncedValue } from "~/state/queries";
 import { useEnvironmentQuery } from "~/state/query";
+import { TaskboardActivityView } from "./TaskboardActivityView";
 import { TaskboardColumn } from "./TaskboardColumn";
 import { TaskboardDetailDrawer } from "./TaskboardDetailDrawer";
 import { TaskboardDoneDrawer } from "./TaskboardDoneDrawer";
@@ -107,7 +109,8 @@ export function TaskboardPage() {
   const registry = useContext(RegistryContext);
   const navigate = useNavigate({ from: "/board" });
   const search = useSearch({ from: "/_chat/board" });
-  const activeView: BoardViewMode = search.view === "canvas" ? "canvas" : "board";
+  const activeView: BoardViewMode =
+    search.view === "canvas" ? "canvas" : search.view === "timeline" ? "timeline" : "board";
   const projects = useProjects();
   const taskThreads = indexTaskThreads(useAtomValue(boardShells));
   const { environments } = useEnvironments();
@@ -532,12 +535,16 @@ export function TaskboardPage() {
               <span className="inline-flex items-center gap-1.5">
                 {activeView === "canvas" ? (
                   <NetworkIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                ) : activeView === "timeline" ? (
+                  <ClockIcon aria-hidden className="size-3.5 text-muted-foreground" />
                 ) : (
                   <KanbanSquareIcon aria-hidden className="size-3.5 text-muted-foreground" />
                 )}
                 <h1 className="truncate max-sm:hidden">
                   {activeView === "canvas" ? (
                     <T context="page title, thinking canvas">Thinking Canvas</T>
+                  ) : activeView === "timeline" ? (
+                    <T context="page title, taskboard timeline">Timeline</T>
                   ) : (
                     <T context="page title, taskboard">Taskboard</T>
                   )}
@@ -552,7 +559,7 @@ export function TaskboardPage() {
             value={[activeView]}
             onValueChange={(next) => {
               const selected = next[0];
-              if (selected === "board" || selected === "canvas") {
+              if (selected === "board" || selected === "timeline" || selected === "canvas") {
                 handleViewChange(selected);
               }
             }}
@@ -560,13 +567,19 @@ export function TaskboardPage() {
           >
             <Toggle value="board">
               <KanbanSquareIcon aria-hidden className="size-3.5" />
-              <span>
+              <span className="max-sm:text-2xs">
                 <T context="board view switcher">Taskboard</T>
               </span>
             </Toggle>
-            <Toggle value="canvas">
+            <Toggle value="timeline">
+              <ClockIcon aria-hidden className="size-3.5" />
+              <span className="max-sm:text-2xs">
+                <T context="board view switcher">Timeline</T>
+              </span>
+            </Toggle>
+            <Toggle value="canvas" aria-label={gt`Canvas`}>
               <NetworkIcon aria-hidden className="size-3.5" />
-              <span>
+              <span className="max-sm:hidden">
                 <T context="board view switcher">Canvas</T>
               </span>
             </Toggle>
@@ -641,12 +654,21 @@ export function TaskboardPage() {
             ) : null}
 
             {activeView === "board" ? (
-              <Button size="sm" variant="outline" onClick={() => setDoneDrawerOpen(true)}>
+              <Button
+                size="sm"
+                variant="outline"
+                className="shrink-0"
+                aria-label={gt`Done (${{ count: tasksByStatus.done.length }})`}
+                onClick={() => setDoneDrawerOpen(true)}
+              >
                 <CheckCircle2Icon aria-hidden className="text-success-foreground" />
-                <span className="tabular-nums">
+                <span className="tabular-nums max-sm:hidden">
                   <T>
                     Done (<Var>{tasksByStatus.done.length}</Var>)
                   </T>
+                </span>
+                <span className="hidden tabular-nums max-sm:inline">
+                  {tasksByStatus.done.length}
                 </span>
               </Button>
             ) : null}
@@ -675,6 +697,13 @@ export function TaskboardPage() {
               />
             </Suspense>
           )
+        ) : activeView === "timeline" && rpcEnvironmentId !== null ? (
+          <TaskboardActivityView
+            key={`${rpcEnvironmentId}:${targetEnvironmentId ?? ""}`}
+            environmentId={rpcEnvironmentId}
+            targetEnvironmentId={targetEnvironmentId}
+            onOpenTask={setDetailTaskId}
+          />
         ) : (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <WorkspacePageContainer

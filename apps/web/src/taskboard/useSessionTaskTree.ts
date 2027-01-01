@@ -52,9 +52,8 @@ export function useSessionTaskTree(input: {
     enabled ? taskboardEnvironment.snapshot(input.environmentId) : EMPTY_SNAPSHOT_ATOM,
   );
   const projection = useQuietThreadProjection(ref)?.projection ?? null;
-  const relationshipShells = useThreadRelationshipShells(
-    ref ?? scopeThreadRef(input.environmentId, input.threadId),
-  );
+  // A local draft has no server projection until its first send.
+  const relationshipShells = useThreadRelationshipShells(ref);
   const archived = useArchivedThreadSnapshots(enabled ? [input.environmentId] : []);
   const allProjects = useProjects();
 

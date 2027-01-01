@@ -558,6 +558,7 @@ export const WS_METHODS = {
   ...machineMethods,
   taskboardSubscribe: "taskboard.subscribe",
   taskboardList: "taskboard.list",
+  taskboardActivity: "taskboard.activity",
   taskboardGet: "taskboard.get",
   taskboardCreate: "taskboard.create",
   taskboardUpdate: "taskboard.update",

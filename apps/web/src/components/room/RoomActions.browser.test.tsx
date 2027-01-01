@@ -502,7 +502,12 @@ function Composer(props: {
   const seats = [seat("lead"), seat("api"), ...(props.unavailable ? [] : [seat("db")])];
   const recipient = useRoomRecipient({
     environmentId,
-    room: { roomId: RoomId.make(props.roomId), paused: false, seats },
+    room: {
+      roomId: RoomId.make(props.roomId),
+      leadSeatId: seats[0]!.seatId,
+      paused: false,
+      seats,
+    },
     activeThreadId: leadThreadId,
     groupChat: props.groupChat ?? true,
     draftKey: props.roomId,
@@ -551,6 +556,7 @@ function Composer(props: {
         environmentId={environmentId}
         activeThreadId={leadThreadId}
         seats={seats}
+        leadSeatId={seats[0]!.seatId}
         groupChat={props.groupChat ?? true}
         needsConfirmation={recipient.needsRecipient(prompt)}
         selectedSeatId={recipient.selectedSeatId}
@@ -964,4 +970,26 @@ it("streams lead reply live without duplication when finalized and renders miles
   );
   await expect.element(screen.getByTestId("room-chat-streaming-reply")).not.toBeInTheDocument();
   expect(screen.getByTestId("room-chat-member-bubble").elements()).toHaveLength(1);
+});
+
+it("highlights the seat matching leadSeatId in RoomRecipientSwitcher even if role is seat", async () => {
+  const customLeadId = RoomSeatId.make("seat:api");
+  const customSeats = [
+    seat("lead", { role: "seat" }),
+    seat("api", { role: "seat", seatId: customLeadId }),
+  ];
+  await using _screen = await render(
+    <RoomRecipientSwitcher
+      environmentId={environmentId}
+      activeThreadId={leadThreadId}
+      seats={customSeats}
+      leadSeatId={customLeadId}
+      groupChat
+      selectedSeatId={null}
+      onSelectSeatId={() => {}}
+    />,
+  );
+  await userEvent.click(page.getByTestId("room-recipient-switcher"));
+  const apiItem = page.getByRole("menuitem", { name: /@api/ });
+  await expect.element(apiItem.getByTestId("room-lead-badge")).toBeVisible();
 });

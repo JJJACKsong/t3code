@@ -4,7 +4,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   ArchiveIcon,
   BotIcon,
@@ -61,6 +61,8 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { RoomLeadBadge } from "./RoomLeadBadge";
+import { isLeadRoomSeat } from "./roomInbox.logic";
 import { RoomSelect } from "./RoomSelect";
 import { RoomSettingsDialog } from "./RoomSettingsDialog";
 import { StartRoomButton } from "./StartRoomButton";
@@ -533,13 +535,19 @@ export function RoomHeaderButton(props: {
           )}
           <span className="text-xs tabular-nums">
             {isPaused ? (
-              <T>
-                Room paused · <Var>{seats.length}</Var>
-              </T>
+              <>
+                <span className="max-sm:sr-only">
+                  <T>Room paused · </T>
+                </span>
+                {seats.length}
+              </>
             ) : (
-              <T>
-                Room · <Var>{seats.length}</Var>
-              </T>
+              <>
+                <span className="max-sm:sr-only">
+                  <T>Room · </T>
+                </span>
+                {seats.length}
+              </>
             )}
           </span>
           {activeSubagentCount > 0 ? (
@@ -575,6 +583,7 @@ export function RoomHeaderButton(props: {
             {seats.map((seat) => {
               const isCurrent = seat.threadId === threadRef.threadId;
               const subCount = seat.activeSubagentCount ?? 0;
+              const isLead = isLeadRoomSeat(seat, detail.room.leadSeatId);
               const openProps = trigger((intent) => {
                 openSideThread({
                   threadRef: { environmentId: seat.environmentId, threadId: seat.threadId },
@@ -607,7 +616,14 @@ export function RoomHeaderButton(props: {
                     aria-hidden
                     className={cn("size-1.5 shrink-0 rounded-full", seatDotClass(seat))}
                   />
-                  <span className="min-w-0 flex-1 truncate">@{seat.name || seat.handle}</span>
+                  <span
+                    className={cn(
+                      "min-w-0 flex-1 truncate",
+                      isLead && "font-medium text-primary dark:text-info-foreground",
+                    )}
+                  >
+                    @{seat.name || seat.handle}
+                  </span>
                   {extraStateLabel ? (
                     <span
                       className={cn(
@@ -622,11 +638,12 @@ export function RoomHeaderButton(props: {
                       {extraStateLabel}
                     </span>
                   ) : null}
-                  <span className="text-2xs text-muted-foreground">
+                  <span className="flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
+                    {isLead ? <RoomLeadBadge className="px-1 py-0" /> : null}
                     {isCurrent
                       ? gt({ context: "room seat currently open" })`here`
-                      : seat.role === "lead"
-                        ? gt({ context: "room lead role" })`lead`
+                      : isLead
+                        ? null
                         : seat.workspaceMode === "worktree"
                           ? gt({ context: "room seat workspace mode" })`worktree`
                           : seat.workspaceMode === "local"

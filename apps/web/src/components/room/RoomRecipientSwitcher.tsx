@@ -13,13 +13,15 @@ import { useEnvironmentQuery } from "../../state/query";
 import { roomsEnvironment } from "../../state/rooms";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ComposerControl } from "../chat/ComposerControl";
-import { resolveRoomDirectSendTarget } from "./roomInbox.logic";
+import { isLeadRoomSeat, resolveRoomDirectSendTarget } from "./roomInbox.logic";
+import { RoomLeadBadge } from "./RoomLeadBadge";
 
 export function useActiveRoomContext(
   environmentId: EnvironmentId,
   threadId: ThreadId | null,
 ): {
   readonly roomId: RoomId | null;
+  readonly leadSeatId: RoomSeatId | null;
   readonly paused: boolean;
   readonly seats: ReadonlyArray<ProjectRoomSeatView>;
 } {
@@ -33,6 +35,7 @@ export function useActiveRoomContext(
   );
   return {
     roomId: sub.data?.detail?.room.id ?? null,
+    leadSeatId: sub.data?.detail?.room.leadSeatId ?? null,
     paused: sub.data?.detail?.room.pausedAt != null,
     seats: sub.data?.detail?.seats ?? [],
   };
@@ -99,6 +102,7 @@ export function RoomRecipientSwitcher(props: {
   readonly environmentId: EnvironmentId;
   readonly activeThreadId: ThreadId | null;
   readonly seats: ReadonlyArray<ProjectRoomSeatView>;
+  readonly leadSeatId?: RoomSeatId | null | undefined;
   readonly roomPaused?: boolean | undefined;
   readonly hasAttachments?: boolean;
   readonly groupChat?: boolean | undefined;
@@ -138,6 +142,7 @@ export function RoomRecipientSwitcher(props: {
     );
   }
   const targetName = target ? target.name || target.handle : null;
+  const isTargetLead = target?.isLead === true;
   // Sending anywhere but where the user would expect is spelled out next to the send button.
   const elsewhere = target !== null && (props.groupChat ? !target.isLead : target.isRedirected);
   const triggerLabel = target
@@ -154,16 +159,24 @@ export function RoomRecipientSwitcher(props: {
             data-testid="room-recipient-switcher"
             aria-label={label}
             title={label}
-            className="shrink-0"
+            className={cn(
+              "shrink-0",
+              isTargetLead &&
+                "border-primary/25 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary dark:border-info-foreground/40 dark:text-info-foreground dark:hover:text-info-foreground",
+            )}
           />
         }
       >
-        <AtSignIcon aria-hidden className="size-3" />
+        <AtSignIcon
+          aria-hidden
+          className={cn("size-3", isTargetLead && "text-primary dark:text-info-foreground")}
+        />
         <span
           className={cn(
             "text-2xs",
             target ? "max-w-32 truncate" : "text-destructive",
-            elsewhere && "font-medium text-primary",
+            isTargetLead && "font-semibold text-primary dark:text-info-foreground",
+            elsewhere && "font-medium text-warning-foreground",
           )}
         >
           {!target ? (
@@ -205,17 +218,24 @@ export function RoomRecipientSwitcher(props: {
       <MenuPopup align="start">
         {props.seats.map((seat) => {
           const isActive = seat.seatId === target?.seatId;
+          const isLead = isLeadRoomSeat(seat, props.leadSeatId);
           const status = formatRoomSeatRoutingStatus(seat, roomPaused, gt, props.hasAttachments);
           return (
             <MenuItem key={seat.seatId} onClick={() => props.onSelectSeatId(seat.seatId)}>
-              <span className="min-w-0 flex-1 truncate">
+              <span
+                className={cn(
+                  "min-w-0 flex-1 truncate",
+                  isLead && "font-medium text-primary dark:text-info-foreground",
+                )}
+              >
                 @{seat.handle}
                 {seat.name && seat.name !== seat.handle ? ` · ${seat.name}` : null}
               </span>
-              <span className="ml-2 shrink-0 text-2xs text-muted-foreground">
-                {seat.role === "lead" ? (
+              <span className="ml-2 flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
+                {isLead ? (
                   <>
-                    <T>lead</T> · {status}
+                    <RoomLeadBadge className="px-1 py-0" />
+                    <span>{status}</span>
                   </>
                 ) : isActive ? (
                   <>

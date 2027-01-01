@@ -228,10 +228,20 @@ export type AttachmentClaimPlan =
     }
   | { readonly ok: false; readonly reason: string };
 
+export function roomAttachmentId(id: string) {
+  return id.replace(/^pending-/i, "room-");
+}
+
+export function releaseRoomAttachment(attachmentsDir: string, attachment: ChatAttachment) {
+  if (parseThreadSegmentFromAttachmentId(attachment.id) !== "room") return;
+  const path = resolveAttachmentPath({ attachmentsDir, attachment });
+  if (path) NodeFS.rmSync(path, { force: true });
+}
+
 function roomLinkPlan(attachmentsDir: string, attachment: ChatAttachment) {
   if (parseThreadSegmentFromAttachmentId(attachment.id) !== PENDING_ATTACHMENT_THREAD_SEGMENT)
     throw new Error("Invalid upload identifier");
-  const retained = { ...attachment, id: attachment.id.replace(/^pending-/i, "room-") };
+  const retained = { ...attachment, id: roomAttachmentId(attachment.id) };
   const path = resolveAttachmentPath({ attachmentsDir, attachment: retained });
   if (!path) throw new Error("Invalid attachment path");
   const info = NodeFS.lstatSync(path, { throwIfNoEntry: false });
