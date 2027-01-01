@@ -13936,5 +13936,9 @@
   "e1197f6ee4329d54": ["waiting on ", ["count"], " subagents"],
   "c975c98014af827d": "waiting on subagents · will queue",
   "029e1d3b6664529e": "waiting",
-  "3131bc4adc6fd1e7": "waiting on subagents"
+  "3131bc4adc6fd1e7": "waiting on subagents",
+  "c076497e6f30355b": "Modèle confirmé {model}",
+  "4dccb48528cb04d2": "Bloquée",
+  "8e2593faee452ebe": "Modèle non confirmé",
+  "c6d1b982b1a11183": "Modèle demandé {model}"
 }

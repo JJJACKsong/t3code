@@ -13959,5 +13959,9 @@
   "e1197f6ee4329d54": ["waiting on ", ["count"], " subagents"],
   "c975c98014af827d": "waiting on subagents · will queue",
   "029e1d3b6664529e": "waiting",
-  "3131bc4adc6fd1e7": "waiting on subagents"
+  "3131bc4adc6fd1e7": "waiting on subagents",
+  "c076497e6f30355b": "確認済みモデル {model}",
+  "4dccb48528cb04d2": "ブロック中",
+  "8e2593faee452ebe": "モデル未確認",
+  "c6d1b982b1a11183": "指定モデル {model}"
 }

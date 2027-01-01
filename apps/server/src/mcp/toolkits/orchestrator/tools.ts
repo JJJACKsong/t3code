@@ -1,5 +1,6 @@
-import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { NodeId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
+  ExternalTaskReport,
   OrchestrationV2StopWorkflowInput,
   OrchestrationV2ForceStopThreadResult,
 } from "@t3tools/contracts/orchestrationV2";
@@ -109,6 +110,24 @@ const DelegateTaskTool = Tool.make("delegate_task", {
   .annotate(Tool.Title, "Delegate a child task")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const ExternalTaskTool = Tool.make("external_task", {
+  description:
+    "Report local events in this thread only. Always pass source and sourceTaskId. register: title, tool, optional provider and requestedModel. Use returned receiptPath with scripts/external-task-report.ts for local reporting after this turn. update: running/blocked. finish: completed (pending acceptance), failed or cancelled. Both require status and message. Only pass executedModel when confirmed. No secrets.",
+  parameters: ExternalTaskReport,
+  success: Schema.Struct({
+    taskId: NodeId,
+    status: Schema.String,
+    receiptPath: Schema.optional(Schema.String),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Report external task")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const TaskStatusTool = Tool.make("task_status", {
@@ -405,6 +424,7 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
   DelegateTaskTool,
+  ExternalTaskTool,
   TaskStatusTool,
   TaskCancelTool,
   WorkflowStopTool,

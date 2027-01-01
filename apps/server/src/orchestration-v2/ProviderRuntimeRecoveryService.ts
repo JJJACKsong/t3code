@@ -11,7 +11,6 @@ import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RestartCancelledBackgroundWork,
-  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
@@ -40,6 +39,7 @@ import {
   endRunlessRootTurns,
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
+  independentlyReportedTasks,
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
@@ -112,27 +112,6 @@ function isBackgroundCapableTurnItemType(type: string): boolean {
 
 function isNonterminalTurnItemStatus(status: string): boolean {
   return status === "pending" || status === "running" || status === "waiting";
-}
-
-/**
- * A delegate_task child. Its own thread is reconciled and continued on its own
- * (here, or in the linked environment it runs in) and reports back through
- * the app, so it is not provider background work.
- */
-function isAppOwnedDelegation(task: {
-  readonly origin: OrchestrationV2Subagent["origin"];
-  readonly childThreadId: ThreadId | null;
-  readonly remoteChild?: OrchestrationV2Subagent["remoteChild"];
-}): boolean {
-  return (
-    task.origin === "app_owned" && (task.childThreadId !== null || task.remoteChild !== undefined)
-  );
-}
-
-function isAppOwnedDelegationItem(
-  item: OrchestrationV2ThreadProjection["turnItems"][number],
-): boolean {
-  return item.type === "subagent" && isAppOwnedDelegation(item);
 }
 
 function providerThreadHasPendingBackgroundTasks(
@@ -326,13 +305,13 @@ export const make = Effect.gen(function* () {
       const messageRequestIds = new Set(messageRequests.map((request) => request.id));
       const messageRequestNodeIds = new Set(messageRequests.map((request) => request.nodeId));
       const requests = pendingRequests.filter((request) => !messageRequestIds.has(request.id));
-      // Delegated task rows, items and nodes stay open: the child settles them.
-      const delegatedTaskNodeIds = new Set<string>([
-        ...(projection.subagents ?? []).filter(isAppOwnedDelegation).map((subagent) => subagent.id),
-        ...(projection.turnItems ?? []).flatMap((item) =>
-          item.type === "subagent" && isAppOwnedDelegation(item) ? [item.subagentId] : [],
-        ),
-      ]);
+      const delegatedTaskNodeIds = independentlyReportedTasks(projection);
+      const isAppOwnedDelegationItem = (
+        item: OrchestrationV2ThreadProjection["turnItems"][number],
+      ) =>
+        item.type === "subagent" &&
+        item.origin === "app_owned" &&
+        delegatedTaskNodeIds.has(item.subagentId);
       const detail = `Cancelled because the server ${trigger === "startup" ? "restarted" : "shut down"} before the provider work completed.`;
       const commandId = CommandId.make(
         `command:runtime-reconcile:${trigger}:${projection.thread.id}:${DateTime.formatIso(now)}`,
@@ -788,6 +767,7 @@ export const make = Effect.gen(function* () {
           (candidate) =>
             candidate.runId === run.id &&
             !messageRequestNodeIds.has(candidate.id) &&
+            !candidate.externalTask &&
             !delegatedTaskNodeIds.has(candidate.id) &&
             (candidate.status === "pending" ||
               candidate.status === "running" ||

@@ -4,6 +4,7 @@ import * as RoomStore from "../room/RoomStore.ts";
 import * as Taskboard from "../taskboard/TaskboardService.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
+import * as ExternalReceiptReactor from "./ExternalReceiptReactor.ts";
 import * as DelegatedTaskStallReactor from "./DelegatedTaskStallReactor.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -478,6 +479,9 @@ export const layerProduction = Layer.mergeAll(
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
+  ExternalReceiptReactor.layer.pipe(
+    Layer.provide(Layer.merge(ProjectionStore.layer, layerOrchestratorProvided)),
+  ),
   DelegatedTaskStallReactor.layer.pipe(
     Layer.provide(Layer.merge(ProjectionStore.layer, layerOrchestratorProvided)),
   ),

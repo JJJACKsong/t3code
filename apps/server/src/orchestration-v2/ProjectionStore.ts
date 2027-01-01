@@ -947,6 +947,10 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     limit: number,
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
+  readonly externalReceiptOwner: (
+    taskId: NodeId,
+    receiptId: string,
+  ) => Effect.Effect<{ threadId: ThreadId; finished: boolean } | undefined, ProjectionStoreV2Error>;
   readonly getSubagentCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getRunCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   /** Child threads of the thread's app-owned tasks, in task order, without decoding the tasks. */
@@ -10249,6 +10253,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
+    const externalReceiptOwner: ProjectionStoreV2Shape["externalReceiptOwner"] = (
+      taskId,
+      receiptId,
+    ) =>
+      sql<{ thread_id: string; status: string }>`
+        SELECT s.thread_id, s.status FROM orchestration_v2_projection_subagents s
+        JOIN orchestration_v2_projection_threads t ON t.thread_id=s.thread_id
+        WHERE s.subagent_id=${taskId} AND t.deleted_at IS NULL AND s.origin='app_owned'
+        AND json_extract(s.payload_json,'$.receiptId')=${receiptId}
+        AND json_type(s.payload_json,'$.external')='object'
+      `.pipe(
+        Effect.map(([row]) =>
+          row
+            ? {
+                threadId: ThreadId.make(row.thread_id),
+                finished: !["running", "waiting"].includes(row.status),
+              }
+            : undefined,
+        ),
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
     const getSubagentCount: ProjectionStoreV2Shape["getSubagentCount"] = (threadId) =>
       sql<{
         count: number;
@@ -15183,6 +15208,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       isNodeStored: readOnReader(isNodeStored),
       getMessageCount: readOnReader(getMessageCount),
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
+      externalReceiptOwner: readOnReader(externalReceiptOwner),
       getSubagentCount: readOnReader(getSubagentCount),
       getRunCount: readOnReader(getRunCount),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
