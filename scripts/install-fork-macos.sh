@@ -235,6 +235,7 @@ if update_prog == "1":
     data["ProgramArguments"] = args
 env = dict(data.get("EnvironmentVariables") or {})
 env["UV_THREADPOOL_SIZE"] = str(pool_size)
+env["T3CODE_FORK_PAIRED"] = "1"
 data["EnvironmentVariables"] = env
 with open(dst, "wb") as f:
     plistlib.dump(data, f)

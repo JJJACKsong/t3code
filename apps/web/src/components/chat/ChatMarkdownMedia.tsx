@@ -533,9 +533,17 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     assetUrl._tag === "Failure" &&
     assetUrl.reason === "missing-file-access" &&
     fallbackSrc === undefined;
+  const missingTemporaryPath =
+    assetUrl._tag === "Failure" &&
+    assetUrl.reason === "file-not-found" &&
+    !fallbackSrc &&
+    resource._tag === "media-file" &&
+    /^\/(?:private\/)?(?:tmp|var\/folders)\//.test(resource.path)
+      ? resource.path
+      : undefined;
   const unavailableDetail = missingFileAccess
     ? gt`This connection cannot read host files. Pair again with a new link to view it.`
-    : undefined;
+    : missingTemporaryPath;
   const src =
     assetUrl._tag === "Success"
       ? assetUrl.url + (props.srcFragment ?? "")
@@ -566,6 +574,31 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     downloadable: fallbackSrc === undefined,
     pending: props.pending,
   });
+
+  // Re-read only the original path on demand. A same-named preview elsewhere
+  // may belong to a different conversation.
+  if (missingTemporaryPath && props.kind !== "video") {
+    return (
+      <span className="inline-flex max-w-full flex-wrap items-center gap-2 break-all">
+        <ChatMarkdownImageFallback
+          alt={props.alt}
+          copyMarkdown={props.copyMarkdown}
+          detail={missingTemporaryPath}
+          actionsSource={actionsSource}
+        />
+        <button
+          type="button"
+          className="text-xs underline"
+          disabled={liveAssetUrl.waiting}
+          onClick={() => {
+            void refreshAssetUrl().catch(() => null);
+          }}
+        >
+          {gt`Retry`}
+        </button>
+      </span>
+    );
+  }
 
   if (props.kind === "video") {
     return (

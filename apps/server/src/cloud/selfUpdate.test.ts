@@ -4,6 +4,7 @@ import { expect, it } from "@effect/vitest";
 import { DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
 import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -256,6 +257,22 @@ it.layer(NodeServices.layer)("server self update", (it) => {
           yield* fs.readFileString(path.join(baseDir, "runtime", "desktop-update-in-progress")),
         ),
       ).toEqual({ startedAt: 5_000, expiresAt: 65_000 });
+    }),
+  );
+
+  it.effect("keeps a paired Mac fork off the upstream runtime feed", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, urls, order } = yield* makeHarness().pipe(
+        Effect.provide(
+          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_FORK_PAIRED: "1" } })),
+        ),
+      );
+      yield* TestClock.adjust("1 hour");
+      expect(urls).toEqual([]);
+      expect(
+        (yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip)).reason,
+      ).toContain("Fork");
+      expect(order).toEqual([]);
     }),
   );
 
