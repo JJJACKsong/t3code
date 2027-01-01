@@ -6,10 +6,14 @@ import { taskboardEnvironment } from "~/taskboard/taskboardAtoms";
 import {
   EnvironmentId,
   IsoDateTime,
+  MessageId,
+  NodeId,
   ProjectId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
+import * as DateTime from "effect/DateTime";
 import {
   RoomEntryId,
   RoomHandle,
@@ -145,6 +149,40 @@ it("gives the whole chat column to messages, clear of the inline card, and recla
     ],
   });
   const text = "### Plan\n\n- First\n- Second\n\n" + "Long reply ".repeat(80) + "Last sentence.";
+  const ownerMessage: OrchestrationV2ConversationMessage = {
+    id: MessageId.make("msg-owner"),
+    threadId: LEAD_THREAD_ID,
+    runId,
+    nodeId: null,
+    role: "user",
+    text: "My message",
+    attachments: [],
+    streaming: false,
+    createdBy: "user",
+    creationSource: "web",
+    createdAt: DateTime.makeUnsafe("2026-12-23T06:00:00.000Z"),
+    updatedAt: DateTime.makeUnsafe("2026-12-23T06:00:00.000Z"),
+  };
+  const autoMessage: OrchestrationV2ConversationMessage = {
+    ...ownerMessage,
+    id: MessageId.make("msg-auto"),
+    text: "Background subtask done",
+    createdAt: DateTime.makeUnsafe("2026-12-23T06:00:01.000Z"),
+    updatedAt: DateTime.makeUnsafe("2026-12-23T06:00:01.000Z"),
+    delegatedCompletion: {
+      parentRunId: runId,
+      generation: 1,
+      taskIds: [NodeId.make("node-bg")],
+    },
+  };
+  const assistantMessage: OrchestrationV2ConversationMessage = {
+    ...ownerMessage,
+    id: MessageId.make("msg-assistant"),
+    role: "assistant",
+    text,
+    createdAt: DateTime.makeUnsafe("2026-12-23T06:00:02.000Z"),
+    updatedAt: DateTime.makeUnsafe("2026-12-23T06:00:02.000Z"),
+  };
   const props = { environmentId: ENV_ID, detail, canOperate: false, onOpenThread: () => {} };
   await using screen = await render(
     <div style={{ display: "flex", width: 1600, height: 700 }}>
@@ -155,12 +193,7 @@ it("gives the whole chat column to messages, clear of the inline card, and recla
         composerOverlayElement={null}
         rightPanelOpen={false}
       >
-        <RoomGroupChatView
-          {...props}
-          messages={[
-            { threadId: LEAD_THREAD_ID, runId, role: "assistant", streaming: false, text },
-          ]}
-        />
+        <RoomGroupChatView {...props} messages={[ownerMessage, autoMessage, assistantMessage]} />
         <ThreadDetailsCard
           threadRef={threadRef}
           anchor={{ current: null }}
@@ -174,9 +207,18 @@ it("gives the whole chat column to messages, clear of the inline card, and recla
   );
   const canvas = screen.container.querySelector<HTMLElement>("[data-chat-canvas]")!;
   const chat = canvas.querySelector<HTMLElement>('[data-testid="room-group-chat-view"]')!;
-  // The mode switch, pause, stop and whiteboard live in the header and side panel now.
-  expect(chat.firstElementChild?.getAttribute("data-thread-find-key")).not.toBeNull();
+  const strip = chat.querySelector('[data-testid="room-member-status-strip"]');
+  expect(strip).not.toBeNull();
+  expect(strip?.firstElementChild?.getAttribute("data-room-lead")).toBe("true");
+  const leadBubble = chat.querySelector(
+    '[data-testid="room-chat-member-bubble"][data-room-lead="true"]',
+  );
+  expect(leadBubble).not.toBeNull();
+  const leadBadge = leadBubble?.querySelector('[data-testid="room-lead-badge"]');
+  expect(leadBadge).not.toBeNull();
+  expect(leadBadge?.className).toContain("dark:text-info-foreground");
   expect(chat.textContent).not.toContain("Whiteboard");
+  expect(chat.textContent).toContain("1 updates");
   const card = () => canvas.querySelector('[data-thread-details-panel="inline"]');
   await expect.poll(() => card()).not.toBeNull();
   const edge = card()!.getBoundingClientRect().left;
@@ -237,23 +279,45 @@ it("renders image-only owner message without an empty text bubble and shows back
     text: "",
     createdAt: NOW,
   };
+  const imageMsg: OrchestrationV2ConversationMessage = {
+    id: MessageId.make("msg-img"),
+    threadId: LEAD_THREAD_ID,
+    runId: null,
+    nodeId: null,
+    role: "user",
+    text: "",
+    attachments: [
+      {
+        type: "image",
+        id: "photo-1",
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: 123,
+      },
+    ],
+    streaming: false,
+    createdBy: "user",
+    creationSource: "web",
+    createdAt: DateTime.makeUnsafe("2026-12-23T06:00:00.000Z"),
+    updatedAt: DateTime.makeUnsafe("2026-12-23T06:00:00.000Z"),
+  };
   const fillerEntries: ProjectRoomEntry[] = Array.from({ length: 24 }, (_, idx) => ({
     seq: idx + 2,
     id: RoomEntryId.make(`e${idx + 2}`),
     roomId: ROOM_ID,
     kind: "agent_post" as const,
-    fromSeatId: LEAD_SEAT_ID,
-    fromHandle: "lead",
+    fromSeatId: RoomSeatId.make("seat:worker"),
+    fromHandle: "worker",
     toHandles: [],
     wokenHandles: [],
     proposedWakeHandles: [],
     proposalApprovedAt: null,
     visibility: "room" as const,
-    sourceThreadId: LEAD_THREAD_ID,
+    sourceThreadId: ThreadId.make("thread:worker"),
     sourceRunId: null,
     runStatus: null,
     text: `Progress update line ${idx + 1}\nDetails for item ${idx + 1}`,
-    createdAt: NOW,
+    createdAt: new Date(Date.parse(NOW) + (idx + 1) * 1000).toISOString(),
   }));
 
   await using screen = await render(
@@ -265,20 +329,37 @@ it("renders image-only owner message without an empty text bubble and shows back
           ownerLastReadSeq: 25,
           latestSeq: 25,
         })}
+        messages={[imageMsg]}
         canOperate
         onOpenThread={() => {}}
       />
     </div>,
   );
 
-  const ownerBubble = screen.container.querySelector('[data-testid="room-chat-owner-bubble"]');
-  expect(ownerBubble).not.toBeNull();
-  expect(ownerBubble?.querySelector(".chat-markdown")).toBeNull();
-  expect(ownerBubble?.textContent).toContain("shot.png");
-
-  const scroller = screen.container.querySelector(
-    '[data-testid="room-chat-scroll-container"]',
-  ) as HTMLDivElement;
+  const ownerBubble = async () => {
+    const outer = screen.container.querySelector(
+      '[data-testid="room-chat-scroll-container"]',
+    ) as HTMLDivElement;
+    const findScroller = () =>
+      Array.from(outer.querySelectorAll("div")).find((el) => el.scrollHeight > el.clientHeight) ??
+      outer;
+    await expect.poll(() => findScroller().scrollHeight > findScroller().clientHeight).toBe(true);
+    const scroller = findScroller();
+    await expect
+      .poll(() => {
+        scroller.scrollTop = 0;
+        scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+        return screen.container.querySelector('[data-testid="room-chat-owner-bubble"]');
+      })
+      .not.toBeNull();
+    return {
+      scroller,
+      ownerBubble: screen.container.querySelector('[data-testid="room-chat-owner-bubble"]')!,
+    };
+  };
+  const { scroller, ownerBubble: bubble } = await ownerBubble();
+  expect(bubble.querySelector(".chat-markdown")).toBeNull();
+  expect(bubble.textContent).toContain("shot.png");
   expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
   scroller.scrollTop = 0;
   scroller.dispatchEvent(new Event("scroll", { bubbles: true }));

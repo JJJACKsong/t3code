@@ -99,6 +99,7 @@ describe("taskboard contracts", () => {
       [
         "subscribe",
         "list",
+        "activity",
         "get",
         "create",
         "update",

@@ -1,4 +1,5 @@
 import {
+  buildLeadSummaryFilter,
   countOwnerUnreadSummaries,
   dedupeRoomEntriesBySourceRunId,
   formatWatermarkBadge,
@@ -19,6 +20,7 @@ import type {
 } from "@t3tools/contracts/room";
 
 export {
+  buildLeadSummaryFilter,
   countOwnerUnreadSummaries,
   dedupeRoomEntriesBySourceRunId,
   formatWatermarkBadge,
@@ -65,9 +67,11 @@ export function buildMobileRoomPillModel(input: {
   if (input.detail != null) {
     const pendingCount = input.detail.pendingRequests.length;
     const attentionCount = selectAttentionSeats(input.detail.seats).length;
+    const summaryFilter = buildLeadSummaryFilter(input.detail);
     const unreadCount = countOwnerUnreadSummaries(
-      selectTurnSummaryCards(input.detail.entries, 50),
+      selectTurnSummaryCards(input.detail.entries, 50, summaryFilter),
       input.detail.room.ownerLastReadSeq,
+      summaryFilter,
     );
     return {
       visible: true,

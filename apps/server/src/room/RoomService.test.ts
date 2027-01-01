@@ -5643,3 +5643,344 @@ it.effect("coalesces pending room refreshes independently in first-seen order", 
     expect(yield* slow.pipe(Stream.take(2), Stream.runCollect)).toEqual([a, b]);
   }),
 );
+
+it.effect(
+  "records all 3 consecutive non-lead turn summaries while subagents stay pending, keeps lead completed summaries narrow for legacy clients, and holds fallback on cross-run active background items",
+  () =>
+    Effect.gen(function* () {
+      const { db, store } = makeTestStore();
+      try {
+        const eventPubSub = yield* PubSub.unbounded<any>();
+        const observerSubscribed = yield* Deferred.make<void>();
+        let observerMilestone: { target: number; done: Deferred.Deferred<void> } | null = null;
+        const wrappedStore = {
+          ...store,
+          setObserverSequence: (seq: number) =>
+            store
+              .setObserverSequence(seq)
+              .pipe(
+                Effect.tap(() =>
+                  observerMilestone !== null && seq >= observerMilestone.target
+                    ? Deferred.succeed(observerMilestone.done, undefined)
+                    : Effect.void,
+                ),
+              ),
+        };
+
+        let eventSeq = 10;
+        const sentCalls: Array<{ threadId: ThreadId; text: string }> = [];
+        const recordCalls: Array<{
+          threadId: ThreadId;
+          fields: ReadonlyArray<string>;
+          filter?: any;
+        }> = [];
+        const threadRecords = new Map<ThreadId, any>();
+        const leadThread = ThreadId.make("thread:batch1-lead");
+        const workerThread = ThreadId.make("thread:batch1-worker");
+
+        const makeThread = (
+          id: ThreadId,
+          runtimeMode = "full-access",
+          interactionMode = "default",
+        ) => ({
+          id,
+          projectId: REPO_A,
+          title: String(id),
+          deletedAt: null,
+          delegatedFrom: null,
+          lineage: { relationshipToParent: null, parentThreadId: null, rootThreadId: id },
+          worktreePath: null,
+          branch: null,
+          runtimeMode,
+          interactionMode,
+          modelSelection: { instanceId: "codex", model: "gpt-5" },
+          pullRequests: [],
+        });
+
+        threadRecords.set(leadThread, {
+          thread: makeThread(leadThread),
+          runs: [],
+          providerThreads: [],
+          turnItems: [],
+          runtimeRequests: [],
+        });
+        threadRecords.set(workerThread, {
+          thread: makeThread(workerThread, "approval-required", "plan"),
+          runs: [],
+          providerThreads: [
+            {
+              id: "pt:worker",
+              pendingBackgroundTasks: [{ taskId: "sub-active-1", kind: "subagent" }],
+            },
+          ],
+          turnItems: [],
+          runtimeRequests: [],
+        });
+
+        const testLayer = RoomService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(RoomStore, wrappedStore),
+              Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+                getEnvironmentId: Effect.succeed(ENV_ID),
+              } as never),
+              Layer.succeed(ProjectService.ProjectService, {
+                getById: (id: ProjectId) =>
+                  Effect.succeedSome({ id, title: "Repo A", workspaceRoot: "/tmp/repo-a" }),
+              } as never),
+              Layer.succeed(GitVcsDriver.GitVcsDriver, {} as never),
+              Layer.succeed(ThreadLaunchService, {
+                launch: () => Effect.die("unused"),
+              } as never),
+              Layer.succeed(ThreadManagement.ThreadManagementService, {
+                getThreadRecords: (
+                  id: ThreadId,
+                  fields: ReadonlyArray<string>,
+                  filter?: {
+                    readonly runIds?: ReadonlyArray<RunId>;
+                    readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
+                  },
+                ) =>
+                  Effect.sync(() => {
+                    recordCalls.push({ threadId: id, fields, filter });
+                    const rec = threadRecords.get(id)!;
+                    const runs =
+                      filter?.runIds !== undefined
+                        ? rec.runs.filter((r: any) => filter.runIds!.includes(r.id))
+                        : rec.runs;
+                    const turnItems =
+                      filter?.turnItemRunIds !== undefined
+                        ? rec.turnItems.filter((item: any) =>
+                            filter.turnItemRunIds!.includes(item.runId),
+                          )
+                        : (filter as any)?.turnItemTypes !== undefined ||
+                            (filter as any)?.turnItemStatuses !== undefined
+                          ? rec.turnItems.filter(
+                              (item: any) =>
+                                ((filter as any).turnItemTypes === undefined ||
+                                  (filter as any).turnItemTypes.includes(item.type)) &&
+                                ((filter as any).turnItemStatuses === undefined ||
+                                  (filter as any).turnItemStatuses.includes(item.status)),
+                            )
+                          : rec.turnItems;
+                    return { ...rec, runs, turnItems };
+                  }),
+                getThreadShell: (id: ThreadId) =>
+                  Effect.succeed(threadRecords.get(id)?.thread ?? null),
+                sendToThread: (input: any) =>
+                  Effect.sync(() => {
+                    sentCalls.push({ threadId: input.threadId, text: input.text });
+                    return { delivery: "started", run: { id: `run:wake-${sentCalls.length}` } };
+                  }),
+                interruptThread: () => Effect.void,
+              } as never),
+              Layer.succeed(EventSink.EventSinkV2, {
+                latestSequence: () => Effect.succeed(eventSeq),
+                stream: (input?: { readonly afterSequence?: number }) =>
+                  Stream.unwrap(
+                    Effect.gen(function* () {
+                      const sub = yield* PubSub.subscribe(eventPubSub);
+                      yield* Deferred.succeed(observerSubscribed, undefined);
+                      return Stream.fromSubscription(sub).pipe(
+                        Stream.filter((e: any) => e.sequence > (input?.afterSequence ?? 0)),
+                      );
+                    }),
+                  ),
+              } as never),
+              Layer.succeed(SecureRandom.SecureRandom, {
+                uuidV4: () => Effect.sync(() => `batch1-${++eventSeq}`),
+              } as never),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* RoomService.RoomService;
+          yield* service.startObserver();
+          yield* Deferred.await(observerSubscribed);
+
+          const created = yield* service.createRoom({
+            threadId: leadThread,
+            title: "Batch 1 Room",
+            wakePolicy: "assisted",
+            hopBudgetPerHumanTurn: 4,
+          });
+          const roomId = created.room.id;
+          yield* service.addSeat({
+            roomId,
+            handle: RoomHandle.make("worker"),
+            threadId: workerThread,
+            workspaceMode: "read_only",
+          });
+
+          const waitForSeq = (target: number) =>
+            Effect.gen(function* () {
+              const done = yield* Deferred.make<void>();
+              observerMilestone = { target, done };
+              yield* Deferred.await(done);
+            });
+
+          // 3 consecutive completed worker runs while sub-active-1 remains unfinished.
+          const workerRec = threadRecords.get(workerThread)!;
+          for (let i = 1; i <= 3; i += 1) {
+            const runId = RunId.make(`run:w-${i}`);
+            const completedAt = DateTime.makeUnsafe(`2026-01-01T00:0${i}:00.000Z`);
+            workerRec.runs.push({ id: runId, ordinal: i, status: "completed", completedAt });
+            workerRec.turnItems.push({
+              runId,
+              type: "assistant_message",
+              text: `第 ${i} 轮完成内容`,
+            });
+            const seq = 20 + i;
+            const waiter = waitForSeq(seq);
+            yield* PubSub.publish(eventPubSub, {
+              sequence: seq,
+              event: {
+                type: "run.updated",
+                threadId: workerThread,
+                payload: { id: runId, status: "completed" },
+              },
+            });
+            yield* waiter;
+          }
+
+          // Re-emitting run:w-2 must not create a duplicate turn_summary.
+          const dupWaiter = waitForSeq(30);
+          yield* PubSub.publish(eventPubSub, {
+            sequence: 30,
+            event: {
+              type: "run.updated",
+              threadId: workerThread,
+              payload: { id: RunId.make("run:w-2"), status: "completed" },
+            },
+          });
+          yield* dupWaiter;
+
+          // Lead regular completed turn still writes turn_summary for older/mobile clients,
+          // using only the narrow single-run turnItemRunIds read.
+          recordCalls.length = 0;
+          const leadRec = threadRecords.get(leadThread)!;
+          const leadOkId = RunId.make("run:lead-ok");
+          leadRec.runs.push({
+            id: leadOkId,
+            ordinal: 1,
+            status: "completed",
+            completedAt: DateTime.makeUnsafe("2026-01-01T00:10:00.000Z"),
+          });
+          leadRec.turnItems.push({
+            runId: leadOkId,
+            type: "assistant_message",
+            text: "lead normal reply",
+          });
+          const leadOkWaiter = waitForSeq(31);
+          yield* PubSub.publish(eventPubSub, {
+            sequence: 31,
+            event: {
+              type: "run.updated",
+              threadId: leadThread,
+              payload: { id: leadOkId, status: "completed" },
+            },
+          });
+          yield* leadOkWaiter;
+          const leadTurnItemCalls = recordCalls.filter(
+            (c) => c.threadId === leadThread && c.fields.includes("turnItems"),
+          );
+          expect(leadTurnItemCalls.length).toBeGreaterThan(0);
+          expect(
+            leadTurnItemCalls.every(
+              (c) =>
+                Array.isArray(c.filter?.turnItemRunIds) &&
+                c.filter.turnItemRunIds.length === 1 &&
+                c.filter.turnItemRunIds[0] === leadOkId,
+            ),
+          ).toBe(true);
+
+          // Lead failed turn still records a turn_summary.
+          const leadFailId = RunId.make("run:lead-fail");
+          leadRec.runs.push({
+            id: leadFailId,
+            ordinal: 2,
+            status: "failed",
+            completedAt: DateTime.makeUnsafe("2026-01-01T00:11:00.000Z"),
+          });
+          leadRec.turnItems.push({
+            runId: leadFailId,
+            type: "assistant_message",
+            text: "lead failed",
+          });
+          const leadFailWaiter = waitForSeq(32);
+          yield* PubSub.publish(eventPubSub, {
+            sequence: 32,
+            event: {
+              type: "run.updated",
+              threadId: leadThread,
+              payload: { id: leadFailId, status: "failed" },
+            },
+          });
+          yield* leadFailWaiter;
+
+          // Cross-run active background turnItem holds fallback wake even when pendingBackgroundTasks is empty.
+          workerRec.providerThreads[0].pendingBackgroundTasks = [];
+          workerRec.turnItems.push({
+            id: "bg-old-sub",
+            runId: RunId.make("run:w-1"),
+            type: "subagent",
+            status: "running",
+            prompt: "long review",
+          });
+          const workerSeat = (yield* store.listSeats(roomId)).find((s) => s.handle === "worker")!;
+          const crossRunId = RunId.make("run:w-4");
+          workerRec.runs.push({
+            id: crossRunId,
+            ordinal: 4,
+            status: "completed",
+            completedAt: DateTime.makeUnsafe("2026-01-01T00:12:00.000Z"),
+          });
+          workerRec.turnItems.push({
+            id: "item:w-4",
+            runId: crossRunId,
+            type: "assistant_message",
+            text: "turn 4 finished while older bg command runs",
+          });
+          yield* store.recordDispatch({
+            roomId,
+            round: 1,
+            seatId: workerSeat.seatId,
+            seatHandle: workerSeat.handle,
+            fromHandle: "lead",
+            runId: crossRunId,
+            now: IsoDateTime.make("2026-01-01T00:12:00.000Z"),
+          });
+          const bgWaiter = waitForSeq(33);
+          yield* PubSub.publish(eventPubSub, {
+            sequence: 33,
+            event: {
+              type: "run.updated",
+              threadId: workerThread,
+              payload: { id: crossRunId, status: "completed" },
+            },
+          });
+          yield* bgWaiter;
+
+          const entries = yield* store.listEntries({ roomId, limit: 50 });
+          const workerSummaries = entries.filter(
+            (e) => e.kind === "turn_summary" && e.sourceThreadId === workerThread,
+          );
+          expect(workerSummaries.map((e) => e.sourceRunId)).toEqual([
+            "run:w-1",
+            "run:w-2",
+            "run:w-3",
+            "run:w-4",
+          ]);
+          const leadSummaries = entries.filter(
+            (e) => e.kind === "turn_summary" && e.sourceThreadId === leadThread,
+          );
+          expect(leadSummaries.map((e) => e.sourceRunId)).toEqual(["run:lead-ok", "run:lead-fail"]);
+          expect(sentCalls.length).toBe(0);
+        }).pipe(Effect.provide(testLayer));
+      } finally {
+        sharedLocalWriteLockArbitrator.clear();
+        db.close();
+      }
+    }),
+);

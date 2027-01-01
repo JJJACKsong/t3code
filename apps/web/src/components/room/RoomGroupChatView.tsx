@@ -5,6 +5,7 @@ import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orch
 import type {
   ProjectRoomArtifactRef,
   ProjectRoomPendingRequestRef,
+  RoomSeatId,
   ProjectRoomSeatView,
   ProjectRoomSnapshot,
 } from "@t3tools/contracts/room";
@@ -24,6 +25,8 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ListTodoIcon,
   ArrowDownIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   CopyIcon,
   CheckIcon,
   FlagIcon,
@@ -44,6 +47,11 @@ import {
   createRoomLinkCardsSelector,
   roomLinkThreadIds,
   type RoomLinkCard,
+  projectRoomConversation,
+  isLeadRoomSeat,
+  orderRoomSeatsWithLeadFirst,
+  messageTimestampIso,
+  type GroupChatFeedItem,
   roomReplyFor,
   type RoomReply,
 } from "@t3tools/client-runtime/room-inbox";
@@ -83,6 +91,7 @@ import {
   selectRoomStreamingReply,
   type RoomTimelineBubbleItem,
 } from "./roomInbox.logic";
+import { RoomLeadBadge } from "./RoomLeadBadge";
 import { RoomLiveStatus } from "./RoomLiveStatus";
 import { PendingRequestItem } from "./RoomPendingRequest";
 
@@ -198,6 +207,7 @@ function measureBubble(node: HTMLDivElement) {
 }
 
 function TimelineBubble(props: {
+  readonly leadSeatId: RoomSeatId;
   readonly cards: readonly RoomLinkCard[] | undefined;
   readonly item: RoomTimelineBubbleItem;
   readonly onReply: () => void;
@@ -227,7 +237,7 @@ function TimelineBubble(props: {
 
   // A removed member's old thread id is not a reference into the lead's environment.
   const missingSeat = item.fromSeatId !== null && !seat;
-  const isLead = seat?.role === "lead";
+  const isLead = seat && isLeadRoomSeat(seat, props.leadSeatId);
   const targetEnvironmentId = seat?.environmentId ?? fallbackEnvironmentId;
   const source =
     item.sourceThreadId === null || missingSeat
@@ -247,6 +257,7 @@ function TimelineBubble(props: {
       ref={measureBubble}
       data-testid={isOwner ? "room-chat-owner-bubble" : "room-chat-member-bubble"}
       data-room-seq={item.seq}
+      data-room-lead={isLead ? "true" : undefined}
       className={cn(
         "group/bubble flex w-full gap-2.5",
         props.selected && "rounded-md bg-primary/10 ring-2 ring-primary/60",
@@ -282,6 +293,7 @@ function TimelineBubble(props: {
           )}
         >
           <span className="font-medium text-foreground/80">{displayName}</span>
+          {isLead ? <RoomLeadBadge /> : null}
           {item.visibility === "private" ? (
             <span className="shrink-0 rounded bg-muted px-1 text-3xs">{gt`Direct message`}</span>
           ) : null}
@@ -448,6 +460,160 @@ function ViewRunAction(props: { readonly onViewRun: () => void }) {
   );
 }
 
+function seatStatusLabel(
+  state: ProjectRoomSeatView["state"],
+  gt: ReturnType<typeof useGT>,
+): string {
+  switch (state) {
+    case "working":
+    case "cooking":
+      return gt`Busy`;
+    case "waiting_owner":
+      return gt`Needs you`;
+    case "error":
+      return gt`Error`;
+    case "paused":
+      return gt`Paused`;
+    default:
+      return gt`Idle`;
+  }
+}
+
+function seatStatusDotClass(state: ProjectRoomSeatView["state"]): string {
+  switch (state) {
+    case "working":
+    case "cooking":
+      return "bg-primary";
+    case "waiting_owner":
+      return "bg-warning";
+    case "error":
+      return "bg-destructive";
+    case "paused":
+      return "bg-muted-foreground/60";
+    default:
+      return "bg-success/80";
+  }
+}
+
+function RoomMemberStatusStrip(props: {
+  readonly seats: ReadonlyArray<ProjectRoomSeatView>;
+  readonly leadSeatId: RoomSeatId;
+  readonly onOpenThread: (target: ScopedThreadRef) => void;
+}) {
+  const gt = useGT();
+  const ordered = orderRoomSeatsWithLeadFirst(props.seats, props.leadSeatId);
+  if (ordered.length === 0) return null;
+  return (
+    <div
+      data-testid="room-member-status-strip"
+      className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border/60 px-2 py-1.5"
+    >
+      {ordered.map((seat) => {
+        const isLead = isLeadRoomSeat(seat, props.leadSeatId);
+        return (
+          <button
+            key={seat.seatId}
+            type="button"
+            data-room-lead={isLead ? "true" : undefined}
+            onClick={() =>
+              props.onOpenThread({ environmentId: seat.environmentId, threadId: seat.threadId })
+            }
+            aria-label={`@${seat.handle} · ${seatStatusLabel(seat.state, gt)}`}
+            className={cn(
+              "inline-flex min-h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              isLead
+                ? "border-primary/35 bg-primary/10 text-primary hover:bg-primary/15 dark:border-info-foreground/40 dark:text-info-foreground"
+                : "border-border/70 bg-muted/35 text-foreground/85 hover:bg-muted",
+            )}
+          >
+            <span
+              aria-hidden
+              className={cn("size-1.5 shrink-0 rounded-full", seatStatusDotClass(seat.state))}
+            />
+            <span className={cn("max-w-28 truncate", isLead ? "font-semibold" : "font-medium")}>
+              {seat.name || `@${seat.handle}`}
+            </span>
+            {isLead ? <RoomLeadBadge className="px-1 py-0" /> : null}
+            <span
+              className={cn(
+                "text-3xs",
+                isLead ? "text-primary/80 dark:text-info-foreground/90" : "text-muted-foreground",
+              )}
+            >
+              {seatStatusLabel(seat.state, gt)}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ProgressFoldRow(props: {
+  readonly seq: number;
+  readonly item: Extract<GroupChatFeedItem, { readonly type: "progress_fold" }>;
+  readonly selected: boolean;
+}) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const count = props.item.messages.length;
+  return (
+    <div
+      data-testid="room-chat-progress-fold"
+      data-room-seq={props.seq}
+      className={cn("py-1", props.selected && "rounded-md bg-primary/10 ring-2 ring-primary/60")}
+    >
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+        className="flex min-h-7 w-full cursor-pointer items-center gap-1.5 rounded-md border border-border/50 bg-muted/30 px-2.5 py-1 text-left text-2xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        {expanded ? (
+          <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
+        ) : (
+          <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
+        )}
+        <span className="font-medium tabular-nums">
+          <T>
+            <Var>{count}</Var> updates
+          </T>
+        </span>
+        <span className="ml-auto shrink-0 tabular-nums text-3xs">
+          {formatShortTimestamp(props.item.createdAt, "locale")}
+        </span>
+      </button>
+      {expanded ? (
+        <div className="mt-1.5 flex flex-col gap-1.5 border-l border-border/60 pl-3">
+          {props.item.messages.map((msg) => (
+            <div key={msg.id} className="text-2xs text-muted-foreground">
+              <div className="flex items-center justify-between gap-2 text-3xs opacity-80">
+                <span>
+                  {msg.delegatedCompletion
+                    ? gt`Delegated`
+                    : msg.scheduledTaskId
+                      ? gt`Scheduled`
+                      : msg.senderThreadId || msg.linkedSender
+                        ? gt`Cross-thread`
+                        : msg.notification
+                          ? gt`Notification`
+                          : gt`Background update`}
+                </span>
+                <span className="tabular-nums">
+                  {formatShortTimestamp(messageTimestampIso(msg.createdAt), "locale")}
+                </span>
+              </div>
+              <p className="mt-0.5 line-clamp-3 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {msg.text.trim() || gt`(no text)`}
+              </p>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 type RoomGroupChatProps = {
   readonly onReply?: (reply: RoomReply) => boolean;
   readonly findStepRef?: Ref<(delta: 1 | -1) => void> | undefined;
@@ -505,34 +671,15 @@ function RoomConversation(props: RoomGroupChatProps) {
   const contentHeight = useRef(0);
   const lastMarkedReadSeqRef = useRef(detail.room.ownerLastReadSeq);
 
-  // Only reuse replies already visible in this lead thread. Never fetch other seats' private history.
-  const replies = new Map<RunId, string>();
-  for (const message of props.messages ?? []) {
-    if (
-      message.threadId === detail.room.leadThreadId &&
-      message.runId !== null &&
-      message.role === "assistant" &&
-      !message.streaming &&
-      message.text.trim()
-    ) {
-      replies.set(message.runId, message.text);
-    }
-  }
   const history = useRoomHistory(environmentId, detail, scrollContainerRef, props.background);
   const { unread, generation, ready } = history;
-  const items = history.items.map((item) => {
-    if (item.type === "system_line") return item;
-    const reply =
-      item.kind === "turn_summary" &&
-      item.runStatus === "completed" &&
-      item.fromSeatId === detail.room.leadSeatId &&
-      item.sourceThreadId === detail.room.leadThreadId &&
-      item.sourceRunId !== null
-        ? replies.get(item.sourceRunId)
-        : undefined;
-
-    return reply ? { ...item, text: reply } : item;
-  });
+  const { items, progress } = projectRoomConversation(
+    environmentId,
+    history.items,
+    history.entries,
+    detail.room,
+    props.messages ?? [],
+  );
   const envIds = new Set<EnvironmentId>([environmentId]);
   for (const seat of detail.seats) envIds.add(seat.environmentId);
   const boardSnapshots = useAtomValue(roomTaskboardSnapshotsAtom([...envIds].sort().join("\0")));
@@ -792,6 +939,11 @@ function RoomConversation(props: RoomGroupChatProps) {
         </div>
       ) : null}
 
+      <RoomMemberStatusStrip
+        seats={detail.seats}
+        leadSeatId={detail.room.leadSeatId}
+        onOpenThread={onOpenThread}
+      />
       {unconfirmedHandles.length > 0 ? (
         <div
           role="status"
@@ -837,6 +989,16 @@ function RoomConversation(props: RoomGroupChatProps) {
             </div>
           ) : (
             items.flatMap((item) => {
+              const fold = progress.get(item.seq);
+              if (fold)
+                return [
+                  <ProgressFoldRow
+                    key={fold.key}
+                    item={fold}
+                    selected={find.selected === item.seq}
+                    seq={item.seq}
+                  />,
+                ];
               const day = days.get(item.seq);
               const before = (
                 <Fragment key={`before-${item.id}`}>
@@ -915,6 +1077,7 @@ function RoomConversation(props: RoomGroupChatProps) {
               return [
                 before,
                 <TimelineBubble
+                  leadSeatId={detail.room.leadSeatId}
                   key={item.id}
                   item={item}
                   cards={cards.get(item.seq)}
@@ -954,6 +1117,7 @@ function RoomConversation(props: RoomGroupChatProps) {
                   <span className="font-medium text-foreground/80">
                     {leadSeat?.name || leadSeat?.handle || gt`Lead`}
                   </span>
+                  <RoomLeadBadge />
                   <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-px text-3xs text-primary">
                     <span aria-hidden className="size-1 rounded-full bg-primary" />
                     <T context="lead assistant reply currently streaming">Generating…</T>
@@ -995,7 +1159,11 @@ function RoomConversation(props: RoomGroupChatProps) {
               </div>
             ) : null}
             {hasLiveStatus ? (
-              <RoomLiveStatus seats={detail.seats} onOpenThread={onOpenThread} />
+              <RoomLiveStatus
+                leadSeatId={detail.room.leadSeatId}
+                seats={detail.seats}
+                onOpenThread={onOpenThread}
+              />
             ) : null}
           </div>
         </div>

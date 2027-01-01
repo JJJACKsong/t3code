@@ -215,15 +215,6 @@ export function ThreadDetailsCard({
         style={placement ? { maxHeight: height } : undefined}
         data-thread-details-stack
       >
-        <div
-          className="dropdown-glass isolate contain-paint grid min-h-0 flex-initial grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl"
-          onContextMenu={onContextMenu}
-          data-thread-details-card
-        >
-          <ScrollArea scrollFade className="min-h-0">
-            <div ref={setContentElement}>{children(density)}</div>
-          </ScrollArea>
-        </div>
         {secondaryCard ? (
           <div
             className="dropdown-glass isolate contain-paint grid min-h-0 flex-initial grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl"
@@ -235,6 +226,15 @@ export function ThreadDetailsCard({
             </ScrollArea>
           </div>
         ) : null}
+        <div
+          className="dropdown-glass isolate contain-paint grid min-h-0 flex-initial grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl"
+          onContextMenu={onContextMenu}
+          data-thread-details-card
+        >
+          <ScrollArea scrollFade className="min-h-0">
+            <div ref={setContentElement}>{children(density)}</div>
+          </ScrollArea>
+        </div>
       </div>
     </ThreadDetailsDensityContext>
   );

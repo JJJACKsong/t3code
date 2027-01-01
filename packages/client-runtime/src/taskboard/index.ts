@@ -11,6 +11,15 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "../state/runtime.ts";
 export {
+  buildSidebarTodayTimeline,
+  formatLocalDayKey,
+  groupTaskboardActivityByDay,
+  summarizeActivityItem,
+  type SidebarTodayTimelineEntry,
+  type TaskboardActivityDaySection,
+  type TaskboardActivityGroup,
+} from "./activity.ts";
+export {
   indexTaskThreads,
   taskCompositeKey,
   parseTaskCompositeKey,
@@ -115,6 +124,11 @@ export function createTaskboardEnvironmentAtoms<R, E>(
     get: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "taskboard:get",
       tag: WS_METHODS.taskboardGet,
+      refreshTrigger,
+    }),
+    activity: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "taskboard:activity",
+      tag: WS_METHODS.taskboardActivity,
       refreshTrigger,
     }),
     create: createEnvironmentRpcCommand(runtime, {

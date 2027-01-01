@@ -1,6 +1,10 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ProjectRoomSeatSubagentView, ProjectRoomSeatView } from "@t3tools/contracts/room";
+import type {
+  ProjectRoomSeatSubagentView,
+  ProjectRoomSeatView,
+  RoomSeatId,
+} from "@t3tools/contracts/room";
 import { part, plural, T, useGT, Var } from "gt-react";
 import { BotIcon, ChevronDownIcon, ChevronRightIcon, GlobeIcon, TerminalIcon } from "lucide-react";
 import { useState } from "react";
@@ -9,7 +13,8 @@ import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useQuietThreadShellSelector } from "../../state/entities";
 import { AgentElapsed } from "../chat/AgentElapsed";
-import { orderSubagentsTree, selectRoomLiveActivity } from "./roomInbox.logic";
+import { RoomLeadBadge } from "./RoomLeadBadge";
+import { isLeadRoomSeat, orderSubagentsTree, selectRoomLiveActivity } from "./roomInbox.logic";
 
 function subagentRoleFallback(
   gt: ReturnType<typeof useGT>,
@@ -45,6 +50,7 @@ function SubagentIcon({ subagent }: { readonly subagent: ProjectRoomSeatSubagent
  */
 export function RoomLiveStatus(props: {
   readonly seats: ReadonlyArray<ProjectRoomSeatView>;
+  readonly leadSeatId?: RoomSeatId | undefined;
   readonly onOpenThread: (target: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
@@ -132,7 +138,12 @@ export function RoomLiveStatus(props: {
       {expanded ? (
         <div className="flex flex-col gap-1.5 border-t border-border/50 px-2.5 py-2">
           {visibleSeats.map((seat) => (
-            <LiveSeatBranch key={seat.seatId} seat={seat} onOpenThread={props.onOpenThread} />
+            <LiveSeatBranch
+              isLead={isLeadRoomSeat(seat, props.leadSeatId)}
+              key={seat.seatId}
+              seat={seat}
+              onOpenThread={props.onOpenThread}
+            />
           ))}
         </div>
       ) : null}
@@ -142,6 +153,7 @@ export function RoomLiveStatus(props: {
 
 function LiveSeatBranch(props: {
   readonly seat: ProjectRoomSeatView;
+  readonly isLead: boolean;
   readonly onOpenThread: (target: ScopedThreadRef) => void;
 }) {
   const { seat, onOpenThread } = props;
@@ -190,6 +202,7 @@ function LiveSeatBranch(props: {
             </T>
           )}
         </span>
+        {props.isLead ? <RoomLeadBadge className="px-1 py-0" /> : null}
         {seat.isRemote && seat.environmentLabel ? (
           <span className="shrink-0 rounded bg-muted px-1 py-px text-3xs text-muted-foreground">
             {seat.environmentLabel}

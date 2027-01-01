@@ -217,7 +217,10 @@ export const TaskboardCard = memo(function TaskboardCard({
   const hasThread = task.currentThreadId.trim().length > 0 && task.status !== "done";
   const hasPr = isSafeHttpUrl(task.prUrl);
   const { unresolvedBlockerIds, mutualIds } = task.linkSummary;
+  const nextStepText = task.nextStep.trim();
   const parkReason = task.status === "parked" ? task.parkReason.trim() : "";
+  const faceSummary = nextStepText || (!parkReason ? task.closeSummary.trim() : "");
+
   const hasException = parkReason !== "" || unresolvedBlockerIds.length > 0 || mutualIds.length > 0;
   const columnLabel = (status: ActiveStatus) =>
     status === "todo" ? gt`To do` : status === "doing" ? gt`In progress` : gt`Parked`;
@@ -379,6 +382,18 @@ export const TaskboardCard = memo(function TaskboardCard({
           </Menu>
         </div>
       </div>
+
+      {faceSummary ? (
+        <p className="line-clamp-1 min-w-0 text-xs text-muted-foreground">
+          {nextStepText ? (
+            <T context="taskboard card next step">
+              Next: <Var>{faceSummary}</Var>
+            </T>
+          ) : (
+            faceSummary
+          )}
+        </p>
+      ) : null}
 
       {/* On a narrow card the action drops under the facts instead of squeezing them out. */}
       <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">

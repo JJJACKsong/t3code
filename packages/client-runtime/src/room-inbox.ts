@@ -11,12 +11,17 @@ import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 
 import { msg } from "gt-i18n";
 import { roomAttachmentLimitExceeded } from "@t3tools/contracts/room";
-import { RoomSeatId } from "@t3tools/contracts/room";
+import { RoomSeatId, RoomEntryId } from "@t3tools/contracts/room";
 import type {
   ProviderApprovalDecision,
   ProviderApprovalOption,
 } from "@t3tools/contracts/providerPolicy";
-import type { EnvironmentId, ThreadId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type {
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  RuntimeRequestId,
+} from "@t3tools/contracts/baseSchemas";
 import type {
   ProjectRoomArtifactRef,
   ProjectRoomPendingRequestRef,
@@ -24,8 +29,8 @@ import type {
   ProjectRoomEntry,
   ProjectRoomSeatSummary,
   ProjectRoomSeatView,
-  ProjectRoomSummary,
   ProjectRoomSnapshot,
+  ProjectRoomSummary,
   RoomEnvironmentStatus,
   RoomId,
   RoomSeatState,
@@ -137,6 +142,14 @@ const SEAT_STATE_PRIORITY: Readonly<Record<RoomSeatState, number>> = {
   idle: 5,
 };
 
+/** Identifies the room lead by seat role or leadSeatId (never by display name). */
+export function isLeadRoomSeat(
+  seat: Pick<ProjectRoomSeatView, "role" | "seatId">,
+  leadSeatId?: RoomSeatId | null,
+): boolean {
+  return seat.role === "lead" || (leadSeatId != null && seat.seatId === leadSeatId);
+}
+
 /** Orders room seats so Owner attention items (waiting/error) always float above live/idle seats. */
 export function sortRoomSeatsByPriority(
   seats: ReadonlyArray<ProjectRoomSeatView>,
@@ -147,6 +160,16 @@ export function sortRoomSeatsByPriority(
     if (a.role !== b.role) return a.role === "lead" ? -1 : 1;
     return a.createdAt.localeCompare(b.createdAt);
   });
+}
+
+/** Pins the lead seat first (for the group chat member strip) while keeping priority order for others. */
+export function orderRoomSeatsWithLeadFirst(
+  seats: ReadonlyArray<ProjectRoomSeatView>,
+  leadSeatId?: RoomSeatId | null,
+): ProjectRoomSeatView[] {
+  return sortRoomSeatsByPriority(seats).sort(
+    (a, b) => Number(isLeadRoomSeat(b, leadSeatId)) - Number(isLeadRoomSeat(a, leadSeatId)),
+  );
 }
 
 export function selectAttentionSeats(
@@ -176,13 +199,52 @@ function readableRoomEntry(entry: ProjectRoomEntry): ProjectRoomEntry {
   return text === entry.text ? entry : { ...entry, text };
 }
 
+export interface TurnSummaryFilterOptions {
+  readonly excludeLeadSeatId?: RoomSeatId | null | undefined;
+  readonly excludeLeadHandles?: ReadonlyArray<string> | undefined;
+}
+
+/** Shared lead summary filter used by web, desktop, and mobile room inboxes. */
+export function buildLeadSummaryFilter(
+  detail: Pick<ProjectRoomSnapshot, "room" | "seats">,
+): TurnSummaryFilterOptions {
+  const leadHandles = detail.seats
+    .filter((seat) => isLeadRoomSeat(seat, detail.room.leadSeatId))
+    .map((seat) => seat.handle);
+  return {
+    excludeLeadSeatId: detail.room.leadSeatId,
+    excludeLeadHandles: leadHandles.length > 0 ? leadHandles : ["lead"],
+  };
+}
+
+function isExcludedLeadTurnSummary(
+  entry: ProjectRoomEntry,
+  options?: TurnSummaryFilterOptions,
+): boolean {
+  // Only suppress ordinary completed lead summaries; keep failed/interrupted visible & unread.
+  if (entry.kind !== "turn_summary" || entry.runStatus !== "completed") return false;
+  if (options?.excludeLeadSeatId && entry.fromSeatId === options.excludeLeadSeatId) {
+    return true;
+  }
+  if (options?.excludeLeadHandles && options.excludeLeadHandles.length > 0) {
+    const handle = entry.fromHandle.toLowerCase();
+    return options.excludeLeadHandles.some((h) => h.toLowerCase() === handle);
+  }
+  return false;
+}
+
 /** Selects the newest room entries shown in compact inbox streams (summaries + watermark alerts). */
 export function selectTurnSummaryCards(
   entries: ReadonlyArray<ProjectRoomEntry>,
   limit = 12,
+  options?: TurnSummaryFilterOptions,
 ): ProjectRoomEntry[] {
   return dedupeRoomEntriesBySourceRunId(entries)
-    .filter((entry) => entry.kind === "turn_summary" || entry.kind === "watermark")
+    .filter(
+      (entry) =>
+        (entry.kind === "turn_summary" || entry.kind === "watermark") &&
+        !isExcludedLeadTurnSummary(entry, options),
+    )
     .slice(-limit)
     .reverse()
     .map(readableRoomEntry);
@@ -193,17 +255,268 @@ export { dedupeRoomEntriesBySourceRunId };
 export function countOwnerUnreadSummaries(
   entries: ReadonlyArray<ProjectRoomEntry>,
   ownerLastReadSeq: number,
+  options?: TurnSummaryFilterOptions,
 ): number {
   let count = 0;
   for (const entry of entries) {
     if (
       (entry.kind === "turn_summary" || entry.kind === "watermark") &&
+      !isExcludedLeadTurnSummary(entry, options) &&
       entry.seq > ownerLastReadSeq
     ) {
       count += 1;
     }
   }
   return count;
+}
+
+function isAutomatedLeadUserMessage(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    | "role"
+    | "createdBy"
+    | "delegatedCompletion"
+    | "notification"
+    | "scheduledTaskId"
+    | "senderThreadId"
+    | "linkedSender"
+    | "idleCompaction"
+  >,
+): boolean {
+  if (message.role !== "user") return false;
+  if (
+    message.delegatedCompletion !== undefined ||
+    message.notification !== undefined ||
+    message.scheduledTaskId !== undefined ||
+    message.senderThreadId !== undefined ||
+    message.linkedSender !== undefined ||
+    message.idleCompaction !== undefined
+  ) {
+    return true;
+  }
+  return message.createdBy !== "user";
+}
+
+function stripTurnCompletePrefix(text: string): string {
+  return text.replace(/^(?:本轮完成|本轮已中断|本轮失败)[：:\s]+/u, "");
+}
+
+function messageTimestampMs(createdAt: unknown): number {
+  if (typeof createdAt === "string") return Date.parse(createdAt);
+  if (typeof createdAt === "number") return createdAt;
+  if (
+    createdAt !== null &&
+    typeof createdAt === "object" &&
+    "epochMilliseconds" in createdAt &&
+    typeof (createdAt as { epochMilliseconds?: unknown }).epochMilliseconds === "number"
+  ) {
+    return (createdAt as { epochMilliseconds: number }).epochMilliseconds;
+  }
+  return 0;
+}
+
+export function messageTimestampIso(createdAt: unknown): string {
+  const ms = messageTimestampMs(createdAt);
+  return Number.isFinite(ms) && ms > 0 ? DateTime.formatIso(DateTime.makeUnsafe(ms)) : "";
+}
+
+export type GroupChatFeedItem =
+  | {
+      readonly type: "owner_message";
+      readonly key: string;
+      readonly id: MessageId;
+      readonly timestampMs: number;
+      readonly createdAt: string;
+      readonly message: OrchestrationV2ConversationMessage;
+    }
+  | {
+      readonly type: "lead_message";
+      readonly key: string;
+      readonly id: MessageId;
+      readonly timestampMs: number;
+      readonly createdAt: string;
+      readonly message: OrchestrationV2ConversationMessage;
+    }
+  | {
+      readonly type: "progress_fold";
+      readonly key: string;
+      readonly timestampMs: number;
+      readonly createdAt: string;
+      readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+    }
+  | {
+      readonly type: "member_entry";
+      readonly key: string;
+      readonly timestampMs: number;
+      readonly createdAt: string;
+      readonly fromHandle: string;
+      readonly entry: ProjectRoomEntry;
+      readonly displayText: string;
+    };
+
+/**
+ * Projects the clean group chat feed directly from the lead thread's live messages
+ * (preserving full Markdown/images/html_render with zero flattened copy) merged with
+ * non-lead seat room entries by timestamp. Auto/background user messages are classified
+ * purely from structured fields and folded into expandable progress rows.
+ */
+export function projectGroupChatFeed(input: {
+  readonly leadMessages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+  readonly roomEntries: ReadonlyArray<ProjectRoomEntry>;
+  readonly leadSeatId: RoomSeatId | null;
+  readonly leadHandle?: string | undefined;
+}): ReadonlyArray<GroupChatFeedItem> {
+  const leadHandleLower = (input.leadHandle ?? "lead").toLowerCase();
+  const isLeadEntry = (entry: ProjectRoomEntry) =>
+    (input.leadSeatId !== null && entry.fromSeatId === input.leadSeatId) ||
+    entry.fromHandle.toLowerCase() === leadHandleLower;
+
+  const items: Array<GroupChatFeedItem> = [];
+  const leadRunIdsWithAssistant = new Set<string>();
+  const leadUserRunIds = new Set<string>();
+  const leadUserTextCounts = new Map<string, number>();
+  const pendingProgress: Array<OrchestrationV2ConversationMessage> = [];
+
+  const flushProgress = () => {
+    if (pendingProgress.length === 0) return;
+    const last = pendingProgress[pendingProgress.length - 1]!;
+    items.push({
+      type: "progress_fold",
+      key: `progress:${pendingProgress[0]!.id}`,
+      timestampMs: messageTimestampMs(last.createdAt),
+      createdAt: messageTimestampIso(last.createdAt),
+      messages: [...pendingProgress],
+    });
+    pendingProgress.length = 0;
+  };
+
+  for (const msg of input.leadMessages) {
+    if (msg.role === "system") continue;
+    if (msg.role === "user") {
+      if (isAutomatedLeadUserMessage(msg)) {
+        pendingProgress.push(msg);
+      } else {
+        flushProgress();
+        if (msg.runId !== null) leadUserRunIds.add(msg.runId);
+        const trimmed = msg.text.trim();
+        if (trimmed.length > 0) {
+          leadUserTextCounts.set(trimmed, (leadUserTextCounts.get(trimmed) ?? 0) + 1);
+        }
+        items.push({
+          type: "owner_message",
+          key: `lead-msg:${msg.id}`,
+          id: msg.id,
+          timestampMs: messageTimestampMs(msg.createdAt),
+          createdAt: messageTimestampIso(msg.createdAt),
+          message: msg,
+        });
+      }
+      continue;
+    }
+    // assistant message
+    flushProgress();
+    if (msg.runId !== null) leadRunIdsWithAssistant.add(msg.runId);
+    items.push({
+      type: "lead_message",
+      key: `lead-msg:${msg.id}`,
+      id: msg.id,
+      timestampMs: messageTimestampMs(msg.createdAt),
+      createdAt: messageTimestampIso(msg.createdAt),
+      message: msg,
+    });
+  }
+  flushProgress();
+
+  // Merge non-lead seat entries, private/non-lead owner messages, and failed/interrupted lead
+  // summaries. Only drop lead completed summaries and room owner messages duplicated in leadMessages.
+  const dedupedEntries = dedupeRoomEntriesBySourceRunId(input.roomEntries);
+  for (const entry of dedupedEntries) {
+    if (entry.kind === "watermark" || entry.kind === "system") continue;
+    const isOwnerEntry =
+      entry.kind === "owner_message" || entry.fromHandle.toLowerCase() === "owner";
+    if (isOwnerEntry) {
+      const targetsOnlyLead =
+        entry.toHandles.length === 0 ||
+        entry.toHandles.every((handle) => handle.toLowerCase() === leadHandleLower);
+      let duplicatedInLeadThread = false;
+      if (entry.visibility === "room" && targetsOnlyLead) {
+        const trimmed = entry.text.trim();
+        if (entry.sourceRunId !== null) {
+          duplicatedInLeadThread = leadUserRunIds.has(entry.sourceRunId);
+          if (duplicatedInLeadThread && trimmed.length > 0) {
+            const remaining = leadUserTextCounts.get(trimmed) ?? 0;
+            if (remaining > 0) leadUserTextCounts.set(trimmed, remaining - 1);
+          }
+        } else {
+          const remaining = trimmed.length > 0 ? (leadUserTextCounts.get(trimmed) ?? 0) : 0;
+          if (remaining > 0) {
+            leadUserTextCounts.set(trimmed, remaining - 1);
+            duplicatedInLeadThread = true;
+          }
+        }
+      }
+      if (duplicatedInLeadThread) continue;
+    } else if (isLeadEntry(entry)) {
+      if (entry.kind === "turn_summary" && entry.runStatus === "completed") continue;
+      if (
+        entry.kind === "turn_summary" &&
+        entry.runStatus !== "failed" &&
+        entry.runStatus !== "interrupted" &&
+        entry.sourceRunId !== null &&
+        leadRunIdsWithAssistant.has(entry.sourceRunId)
+      ) {
+        continue;
+      }
+    }
+    const ms = Date.parse(entry.createdAt);
+    items.push({
+      type: isOwnerEntry ? "owner_message" : "member_entry",
+      key: `room-entry:${entry.id}`,
+      ...(isOwnerEntry
+        ? {
+            id: entry.id as unknown as MessageId,
+            message: {
+              id: entry.id as unknown as MessageId,
+              threadId: (entry.sourceThreadId ?? "") as ThreadId,
+              runId: entry.sourceRunId,
+              nodeId: null,
+              role: "user" as const,
+              text: entry.text,
+              attachments: (entry.artifactRefs ?? []).map((ref) => {
+                const isImage = isImageArtifactRef(ref);
+                return {
+                  type: isImage ? ("image" as const) : ("file" as const),
+                  id: (ref.attachmentId?.trim() ||
+                    ref.path) as unknown as import("@t3tools/contracts/chatAttachment").ChatAttachmentId,
+                  name: ref.label || ref.path,
+                  mimeType:
+                    ref.mimeType?.trim() || (isImage ? "image/png" : "application/octet-stream"),
+                  sizeBytes: Math.max(0, ref.sizeBytes ?? 0),
+                };
+              }),
+              streaming: false,
+              createdAt: DateTime.makeUnsafe(Number.isFinite(ms) ? ms : 0),
+              updatedAt: DateTime.makeUnsafe(Number.isFinite(ms) ? ms : 0),
+              createdBy: "user" as const,
+              creationSource: "web" as const,
+            },
+          }
+        : {
+            fromHandle: entry.fromHandle,
+            entry,
+            displayText:
+              entry.kind === "turn_summary" ? stripTurnCompletePrefix(entry.text) : entry.text,
+          }),
+      timestampMs: Number.isFinite(ms) ? ms : 0,
+      createdAt: entry.createdAt,
+    } as GroupChatFeedItem);
+  }
+
+  // Chronological order; preserve relative order on equal timestamps.
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => a.item.timestampMs - b.item.timestampMs || a.index - b.index)
+    .map(({ item }) => item);
 }
 
 export function formatWatermarkBadge(
@@ -1254,6 +1567,98 @@ type LeadMessage = Pick<
   "threadId" | "runId" | "role" | "streaming" | "text"
 > &
   Partial<Pick<OrchestrationV2ConversationMessage, "id">>;
+export function projectRoomConversation(
+  environmentId: EnvironmentId,
+  timeline: readonly RoomTimelineItem[],
+  entries: readonly ProjectRoomEntry[],
+  room: ProjectRoomSnapshot["room"],
+  messages: readonly LeadMessage[],
+) {
+  const progress = new Map<number, Extract<GroupChatFeedItem, { type: "progress_fold" }>>();
+  const local = messages.filter(
+    (message) => message.threadId === room.leadThreadId && !message.streaming,
+  );
+  const replies = new Map(
+    local
+      .filter((m) => m.role === "assistant" && m.runId && m.text.trim())
+      .map((m) => [m.runId, m.text]),
+  );
+  const full = local.filter(
+    (message): message is OrchestrationV2ConversationMessage =>
+      message.id !== undefined && "createdAt" in message && "createdBy" in message,
+  );
+  const leadHandle = entries.find((e) => e.fromSeatId === room.leadSeatId)?.fromHandle ?? "lead";
+  const feed = projectGroupChatFeed({
+    leadMessages: full,
+    roomEntries: entries,
+    leadSeatId: room.leadSeatId,
+    leadHandle,
+  });
+  const visible = new Set(feed.map((row) => row.key));
+  const posted = new Set<string>();
+  const items = timeline.map((item) => {
+    if (
+      item.type === "system_line" ||
+      item.fromSeatId !== room.leadSeatId ||
+      item.sourceThreadId !== room.leadThreadId ||
+      !item.sourceRunId ||
+      (item.sourceEnvironmentId && item.sourceEnvironmentId !== environmentId)
+    )
+      return item;
+    if (item.kind === "turn_summary" && item.runStatus === "completed") {
+      const reply = replies.get(item.sourceRunId);
+      if (reply) {
+        posted.add(item.sourceRunId);
+        return { ...item, text: reply };
+      }
+    }
+    return item;
+  });
+  if (!full.length) return { items, progress };
+  const remaining = items.filter(
+    (item) => item.type !== "owner_bubble" || visible.has("room-entry:" + item.id),
+  );
+  for (const [index, row] of feed.entries()) {
+    if (row.type === "member_entry" || row.key.startsWith("room-entry:")) continue;
+    const msg = row.type === "progress_fold" ? undefined : row.message;
+    if (row.type === "lead_message" && row.message.runId && posted.has(row.message.runId)) continue;
+    const owner = row.type === "owner_message";
+    const seq = -1 - index;
+    if (row.type === "progress_fold") progress.set(seq, row);
+    remaining.push({
+      type: owner ? "owner_bubble" : "member_bubble",
+      id: RoomEntryId.make(row.key),
+      seq,
+      kind: owner ? "owner_message" : "lead_feed",
+      fromSeatId: owner ? null : room.leadSeatId,
+      fromHandle: owner ? "owner" : leadHandle,
+      toHandles: [],
+      sourceThreadId: room.leadThreadId,
+      sourceRunId: msg?.runId ?? null,
+      visibility: "room",
+      runStatus: null,
+      createdAt: row.createdAt,
+      isLong: false,
+      isWorkflow: false,
+      text:
+        row.type === "progress_fold"
+          ? row.messages.map((m) => m.text).join("\n")
+          : row.message.text,
+      artifactRefs: (msg?.attachments ?? []).map((a): ProjectRoomArtifactRef => ({
+        path: a.id,
+        label: a.name,
+        type: a.type === "image" ? "image" : "file",
+        attachmentId: a.id,
+        mimeType: a.mimeType,
+        sizeBytes: a.sizeBytes,
+      })),
+    });
+  }
+  return {
+    items: remaining.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
+    progress,
+  };
+}
 type LeadSeat = Pick<
   ProjectRoomSeatView,
   "seatId" | "role" | "handle" | "environmentId" | "threadId" | "activeRunId" | "activeMessageId"

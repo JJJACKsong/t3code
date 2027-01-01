@@ -5,10 +5,16 @@ import type {
 } from "@t3tools/contracts/room";
 
 export {
+  buildLeadSummaryFilter,
   countOwnerUnreadSummaries,
   dedupeRoomEntriesBySourceRunId,
   isImageArtifactRef,
   isRoomMilestone,
+  isLeadRoomSeat,
+  messageTimestampIso,
+  orderRoomSeatsWithLeadFirst,
+  projectGroupChatFeed,
+  projectSidebarRoomGrouping,
   promptContainsRoomMention,
   resolveRoomDirectSendTarget,
   selectRoomLiveActivity,
@@ -17,6 +23,7 @@ export {
   selectTurnSummaryCards,
   sortRoomSeatsByPriority,
   type DirectSendTarget,
+  type GroupChatFeedItem,
   type RoomTimelineBubbleItem,
   type RoomTimelineItem,
   type RoomTimelineSystemItem,

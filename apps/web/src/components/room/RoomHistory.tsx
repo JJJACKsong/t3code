@@ -118,7 +118,14 @@ export function useRoomHistory(
     const frame = view.requestAnimationFrame(() => void loadEarlier());
     return () => view.cancelAnimationFrame(frame);
   }, [background, missingHistory, status, first, scroller]);
-  return { items, loadButton, unread, generation, ready: ready && !background };
+  return {
+    items,
+    entries: history.entries,
+    loadButton,
+    unread,
+    generation,
+    ready: ready && !background,
+  };
 }
 
 export function useRoomFind(input: {
