@@ -12,6 +12,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type Ref,
@@ -28,8 +29,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { OfflineBar, OfflinePage, TroubleBar } from "../../../components/phone/OfflineBar";
 import { PhoneChip } from "../../../components/phone/PhoneChip";
+import { PhoneIconButton } from "../../../components/phone/PhoneIconButton";
 import { PhoneText } from "../../../components/phone/PhoneText";
-import { PressMorph } from "../../../components/phone/PressMorph";
 import { doneHaptic, errorHaptic, usePhoneColors } from "../../../components/phone/phoneTheme";
 import { AppActivityIndicator } from "../../../components/ui/AppActivityIndicator";
 import { EmptyState } from "../../../components/ui/EmptyState";
@@ -38,12 +39,16 @@ import { RefreshControl } from "../../../components/ui/RefreshControl";
 import { Toast } from "../../../components/ui/Toast";
 import { useHardwareBack } from "../../../lib/backHandler";
 import { useNowMinuteMs } from "../../../lib/clock";
-import { useThreadShells } from "../../../state/entities";
+import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
+import { environmentThreadShells } from "../../../state/threads";
+import { useAtomValueWhileVisible } from "../../home/home-route-visibility";
+import { ThreadProgress } from "../../home/phone/ThreadProgress";
 import { formatEnvironmentQueryError } from "../../../state/query";
 import { EnvironmentPager } from "../../home/phone/EnvironmentPager";
 import { EnvironmentStrip, type StripEnvironment } from "../../home/phone/EnvironmentStrip";
 import { PhoneHeader } from "../../home/phone/PhoneHeader";
 import { useHeldWhileTouched } from "../../home/phone/useHeldWhileTouched";
+import { useFabScroll } from "../../home/FabScrollContext";
 import {
   matchesTaskDraft,
   newTaskDraftAtom,
@@ -97,7 +102,10 @@ function writeScrollOffset(key: string, offset: number): void {
   }
 }
 
+const boardShells = quietThreadShellList(environmentThreadShells.threadShellsAtom);
+
 export interface PhoneTaskboardProps extends BoardVisitProps {
+  readonly visible: boolean;
   /** The user's own machines, and the one chosen among them; null for all of them. */
   readonly environments: ReadonlyArray<StripEnvironment>;
   readonly environmentId: EnvironmentId | null;
@@ -121,7 +129,8 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
   const m = useMessages();
   const colors = usePhoneColors();
   const insets = useSafeAreaInsets();
-  const nowMs = useNowMinuteMs();
+  const nowMs = useNowMinuteMs(props.visible);
+  const onFabScroll = useFabScroll();
   const paddingBottom = props.paddingBottom ?? insets.bottom + 24;
 
   /** A machine of another user account or host, which only this page can choose. */
@@ -150,13 +159,15 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
     setSearching(false);
     Keyboard.dismiss();
   };
-  useHardwareBack(searching, () => {
+  useHardwareBack(searching || props.onBack !== undefined, () => {
     if (Keyboard.isVisible()) Keyboard.dismiss();
-    else closeSearch();
+    else if (searching) closeSearch();
+    else props.onBack?.();
     return true;
   });
 
-  const threads = indexTaskThreads(useThreadShells());
+  const shells = useAtomValueWhileVisible(boardShells, props.visible);
+  const threads = useMemo(() => indexTaskThreads(shells), [shells]);
   const placeOf = useTaskPlace(environmentId, props.environments, threads);
   const repos = [...new Set(boards.flatMap(({ snapshot }) => snapshot?.repos ?? []))];
   const repo = repos.includes(view.repo) ? view.repo : "";
@@ -485,30 +496,12 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
         }}
         actions={
           inSight || draft.line !== "" ? (
-            <PressMorph
+            <PhoneIconButton
+              variant="tonal"
+              icon="plus"
               accessibilityLabel={gt`Write down a task`}
-              backgroundColor={colors.raised}
-              radius={20}
-              pressedRadius={12}
               onPress={write}
-              style={{ flexShrink: 1, maxWidth: 132 }}
-              contentStyle={{
-                minHeight: 40,
-                paddingHorizontal: 12,
-                justifyContent: "center",
-              }}
-            >
-              <PhoneText
-                size={13}
-                weight="semibold"
-                inControl
-                numberOfLines={1}
-                ellipsizeMode="tail"
-                color={colors.text}
-              >
-                {gt`Write down a task`}
-              </PhoneText>
-            </PressMorph>
+            />
           ) : null
         }
         onOpenMore={props.onOpenMore}
@@ -575,6 +568,7 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
             }}
             onScroll={(event) => {
               held.scrollProps?.onScroll?.();
+              onFabScroll?.(event);
               if (!foldsLocked && pendingRestore.current === null) {
                 writeScrollOffset(scrollKey, event.nativeEvent.contentOffset.y);
               }
@@ -651,7 +645,9 @@ export function PhoneTaskboard(props: PhoneTaskboardProps) {
                         board.kind === "direct" &&
                         heardThreads.has(board.environmentId) &&
                         !threads.has(task.currentThreadId.trim()),
-                      progress: String(thread?.source.itemCount ?? 0),
+                      progress: thread ? (
+                        <ThreadProgress visible={props.visible} thread={thread} />
+                      ) : null,
                       nowMs,
                       onMark: () => void toggle(row),
                       onOpenDetails: open,

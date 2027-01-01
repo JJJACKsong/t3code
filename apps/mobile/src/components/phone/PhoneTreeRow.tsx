@@ -6,8 +6,8 @@ import { PhoneText } from "./PhoneText";
 import { ROW_GAP, rowCorners, usePhoneColors } from "./phoneTheme";
 import { StandingShape } from "./StandingShape";
 
-const STEP = 20;
-const DEEPEST_STEP = 6;
+const STEP = 14;
+const DEEPEST_STEP = 4;
 
 /** A file or a folder among others, set in as deep as it lies. */
 export function PhoneTreeRow(props: {
@@ -68,6 +68,7 @@ export function PhoneTreeRow(props: {
           size={15.5}
           weight="semibold"
           numberOfLines={1}
+          ellipsizeMode="middle"
           color={selected ? colors.onAccent : props.dimmed ? colors.textMuted : colors.text}
           style={{ flex: 1, minWidth: 0 }}
         >

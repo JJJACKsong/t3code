@@ -1,4 +1,4 @@
-import { useNavigation } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useState } from "react";
 
@@ -16,6 +16,7 @@ export function PhoneTaskboardScreen({
   onVisit,
   ...params
 }: TaskboardParams & BoardVisitProps) {
+  const visible = useIsFocused();
   const navigation = useNavigation();
   const { environments } = useEnvironments();
   const asked = params.targetEnvironmentId ?? params.environmentId;
@@ -24,6 +25,7 @@ export function PhoneTaskboardScreen({
   );
   return (
     <PhoneTaskboard
+      visible={visible}
       visit={visit}
       onVisit={onVisit}
       environments={environments.map((item) => ({

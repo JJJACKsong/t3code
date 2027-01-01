@@ -10,7 +10,8 @@ import {
   prependRoomPage,
   ROOM_HISTORY_PAGE_SIZE,
   ROOM_READ_DELAY_MS,
-  roomLinkCards,
+  createRoomLinkCardsSelector,
+  roomLinkThreadIds,
   roomDayBreaks,
   roomHistoryView,
   roomRequestKey,
@@ -43,14 +44,17 @@ import type { ReplyTarget } from "../home/phone/AskCard";
 import { homeSends } from "../home/phone/homeRequests";
 import { useAndroidPhone } from "../layout/useAndroidPhone";
 import { ChatList } from "../threads/ChatList";
-import { JumpPill } from "../threads/phone/OverMessageBox";
+import { JumpPill, LiftedOverlay } from "../threads/phone/OverMessageBox";
+import { isAwayFromChatEnd } from "../threads/threadFeedEndFollow";
 
 import { useNavigation } from "@react-navigation/native";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomSnapshot } from "@t3tools/contracts/room";
-import { useThreadShells } from "../../state/entities";
 import { useRoomTaskboards } from "./roomTaskboards";
+import { useAtomValue } from "@effect/atom-react";
+import { readThreadShell } from "../../state/entities";
+import { environmentThreadShells } from "../../state/threads";
 import { useGT, useMessages } from "gt-react-native";
 import {
   EMPTY_REQUEST_PAGE,
@@ -71,7 +75,7 @@ import {
 } from "react";
 import { Pressable, View } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
-import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
+import type { SharedValue } from "react-native-reanimated";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -250,8 +254,11 @@ function Timeline(
   const time = useMessageTimeFormatter();
   const now = useNowMinuteMs(foreground);
   const roomBoards = useRoomTaskboards(host, detail.seats);
-  const threads = useThreadShells();
-  const linkCards = roomLinkCards(
+  const threads = useAtomValue(
+    environmentThreadShells.roomLinkThreadsAtom(roomLinkThreadIds(view.items)),
+  );
+  const [selectCards] = useState(createRoomLinkCardsSelector);
+  const linkCards = selectCards(
     host,
     view.items,
     detail.seats,
@@ -276,9 +283,8 @@ function Timeline(
   const [shownRequests, setShownRequests] = useState<ReadonlyArray<string>>([]);
   const requests = phone
     ? roomRequestsInOrder(detail.pendingRequests, shownRequests, (request) => {
-        const thread = threads.find(
-          (item) => item.id === request.threadId && item.environmentId === request.environmentId,
-        );
+        // Only new requests need a timestamp. Once shown, they keep their place.
+        const thread = readThreadShell(request);
         return thread?.source.pendingRuntimeRequest ? waitingSinceMs(thread) : null;
       })
     : detail.pendingRequests;
@@ -363,12 +369,19 @@ function Timeline(
     );
   };
   const [away, setAway] = useState(false);
-  const toEnd = () => void list.current?.scrollToEnd({ animated: true });
+  const toEnd = () => void list.current?.scrollToEnd({ animated: !reduceMotion });
   const measure = () => {
     const end = atBottom();
     setAtEnd(end);
     const state = list.current?.getState();
-    if (state) setAway(state.scrollLength > 0 && state.distanceFromEnd > state.scrollLength / 2);
+    if (state)
+      setAway(
+        isAwayFromChatEnd({
+          atEnd: end,
+          distanceFromEnd: state.distanceFromEnd,
+          scrollLength: state.scrollLength,
+        }),
+      );
     if (end) setSeen(detail.latestSeq);
   };
   const update = useEffectEvent(measure);
@@ -568,7 +581,11 @@ function Timeline(
           box={props.box}
           label={hintLabel}
           onPress={() =>
-            void list.current?.scrollToKey({ key: hint.key, animated: true, viewPosition: 0 })
+            void list.current?.scrollToKey({
+              key: hint.key,
+              animated: !reduceMotion,
+              viewPosition: 0,
+            })
           }
         />
       ) : cardShows ? null : !atEnd &&
@@ -654,16 +671,15 @@ function JumpButton(props: JumpButtonProps) {
 }
 
 function JumpOverBox({ box, label, onPress }: JumpButtonProps) {
-  const lifted = useAnimatedStyle(() => ({ transform: [{ translateY: -box.height.value }] }));
   return (
     <KeyboardStickyView
       pointerEvents="box-none"
       style={{ position: "absolute", left: 12, right: 12, bottom: 8 }}
       offset={{ closed: 0, opened: box.bottomInset }}
     >
-      <Animated.View pointerEvents="box-none" style={[{ alignItems: "center" }, lifted]}>
+      <LiftedOverlay lift={box.height}>
         <JumpPill label={label} onPress={onPress} />
-      </Animated.View>
+      </LiftedOverlay>
     </KeyboardStickyView>
   );
 }

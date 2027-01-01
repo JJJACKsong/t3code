@@ -165,7 +165,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       : getReviewSectionIdForCheckpoint({ checkpointTurnCount: target.turnCount }),
   );
   const baseSections = buildReviewSectionItems({
-    checkpoints,
+    readyCheckpoints: checkpoints,
     gitSections,
     turnDiffById: {},
     gitSectionStates: {

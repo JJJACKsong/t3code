@@ -134,7 +134,7 @@ function HeroContextCard(props: {
     <View testID="thread-token-analytics-hero" className={cardClass}>
       {hero ? (
         <View className="gap-2">
-          <View className="flex-row items-center justify-between gap-2">
+          <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
             <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
               <Text className="text-sm font-t3-semibold text-foreground" numberOfLines={1}>
                 {contextHeadline}
@@ -244,7 +244,7 @@ function ModelBreakdownCard(props: {
               <View className="flex-row items-center justify-between gap-2">
                 <Text
                   className="min-w-0 flex-1 text-sm font-t3-medium text-foreground"
-                  numberOfLines={1}
+                  numberOfLines={2}
                 >
                   {item.model}
                 </Text>
@@ -341,7 +341,7 @@ function NodesBreakdownCard(props: {
               )}
             >
               <View className="min-w-0 flex-1 gap-0.5">
-                <Text className="text-sm font-t3-medium text-foreground" numberOfLines={1}>
+                <Text className="text-sm font-t3-medium text-foreground" numberOfLines={2}>
                   {node.title}
                 </Text>
                 <Text className="text-xs text-foreground-muted" numberOfLines={1}>

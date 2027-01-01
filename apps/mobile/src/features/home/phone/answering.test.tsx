@@ -58,9 +58,11 @@ vi.mock("react-native-reanimated", () => ({
   withSpring: () => 0,
   withTiming: () => 0,
 }));
+vi.mock("../../../lib/appState", () => ({ useReduceMotionEnabled: () => false }));
 vi.mock("../../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
 vi.mock("../../../components/phone/motion", () => ({
   collapse: undefined,
+  usePhoneMotion: () => ({ reduceMotion: false }),
   REFLOW: undefined,
   useEntering: () => {},
 }));

@@ -299,7 +299,9 @@ function AdaptiveWorkspaceLayoutContent(
     workspaceUsesColumns(state.selectedTab),
   );
   // Settings and Usage occupy the workspace rather than a list/detail pair.
-  const androidSettingsOpen = useAndroidWorkspaceRoot()?.settingsOpen ?? false;
+  const androidRoot = useAndroidWorkspaceRoot();
+  const androidSettingsOpen = androidRoot?.settingsOpen ?? false;
+  const androidStandaloneArchiveOpen = androidRoot?.standaloneArchiveOpen ?? false;
   const phone = useAndroidPhone();
   const safeAreaInsets = useSafeAreaInsets();
   const workspacePage =
@@ -618,7 +620,11 @@ function AdaptiveWorkspaceLayoutContent(
 
   const projects = useProjects();
   const compactAndroidSettings =
-    Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView && !phone;
+    Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView;
+  const compactPhoneArchive =
+    Platform.OS === "android" && phone && !layout.usesSplitView && androidStandaloneArchiveOpen;
+  const compactAndroidBottomBar = compactAndroidSettings || compactPhoneArchive;
+  const compactSettingsFloating = floatingTabsEnabled && compactAndroidSettings && !phone;
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
   const handleStartNewTask = () => {
     const state = rootStackState(navigation);
@@ -1120,20 +1126,20 @@ function AdaptiveWorkspaceLayoutContent(
             <WorkspaceSettledContentWidthContext
               value={Platform.OS === "android" && layout.usesSplitView ? contentTargetWidth : null}
             >
-              {/* Compact Settings keeps the bottom navigation under all of its pages. */}
+              {/* Compact Settings (and phone Archive pushed from More) keeps the bottom navigation under its pages. */}
               <SafeAreaInsetsContext
                 value={
-                  compactAndroidSettings && !floatingTabsEnabled
+                  compactAndroidBottomBar && !compactSettingsFloating
                     ? { ...safeAreaInsets, bottom: 0 }
                     : safeAreaInsets
                 }
               >
                 <AndroidHomeFabLayout
-                  disabled={!(compactAndroidSettings || (layout.usesSplitView && workspacePage))}
+                  disabled={!(compactAndroidBottomBar || (layout.usesSplitView && workspacePage))}
                   sidebar={layout.usesSplitView}
                   paneWidth={layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined}
                   reserveSafeAreaBottom={
-                    compactAndroidSettings || (layout.usesSplitView && workspacePage)
+                    compactAndroidBottomBar || (layout.usesSplitView && workspacePage)
                   }
                   onStartNewTask={handleStartNewTask}
                 >
@@ -1144,14 +1150,14 @@ function AdaptiveWorkspaceLayoutContent(
                   </View>
                 </AndroidHomeFabLayout>
               </SafeAreaInsetsContext>
-              {floatingTabsEnabled &&
-              (compactAndroidSettings || (layout.usesSplitView && workspacePage)) ? (
+              {compactSettingsFloating ||
+              (floatingTabsEnabled && layout.usesSplitView && workspacePage) ? (
                 <FloatingWorkspaceTabs
                   paneWidth={layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined}
                   fillWidth={compactAndroidSettings}
                   onNewThread={handleStartNewTask}
                 />
-              ) : compactAndroidSettings ? (
+              ) : compactAndroidBottomBar ? (
                 <AndroidWorkspaceNavigation onNewThread={handleStartNewTask} />
               ) : null}
             </WorkspaceSettledContentWidthContext>

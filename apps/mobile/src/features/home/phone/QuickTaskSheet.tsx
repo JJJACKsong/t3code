@@ -12,6 +12,7 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { ComposerAttachmentStrip } from "../../../components/ComposerAttachmentStrip";
+import { useReduceMotionEnabled } from "../../../lib/appState";
 import { useHardwareBack } from "../../../lib/backHandler";
 import { useProjectClone } from "../../../state/projectClones";
 import type { QueuedThreadMessage } from "../../../state/thread-outbox";
@@ -77,6 +78,7 @@ function QuickTaskForm(
 ) {
   const gt = useGT();
   const colors = usePhoneColors();
+  const reduceMotion = useReduceMotionEnabled();
   const window = useWindowDimensions();
   const flow = useNewTaskFlow();
   const { attachmentBlockReason, start, worktreeBlockReason } = useNewTaskStart();
@@ -115,7 +117,11 @@ function QuickTaskForm(
               props.onPickedOn(choice.environmentId);
               setFailure(null);
               setPicking(false);
-              chip.set(withSequence(withTiming(0.93, { duration: 0 }), withSpring(1, FAST_SPRING)));
+              chip.set(
+                reduceMotion
+                  ? 1
+                  : withSequence(withTiming(0.93, { duration: 0 }), withSpring(1, FAST_SPRING)),
+              );
             }}
           />
         </View>

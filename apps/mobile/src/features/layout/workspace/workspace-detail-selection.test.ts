@@ -7,6 +7,7 @@ import { homeEntryDetail } from "../../home/phone/homeEntryDetail";
 import {
   selectWorkspaceDetail,
   setNativelyPoppingWorkspaceRoute,
+  workspaceDetailIsBelow,
   workspaceDetailLinkAction,
   workspaceDetailRouter,
   type WorkspaceDetail,
@@ -36,6 +37,7 @@ const options = {
     "PullRequestReviewers",
     "Settings",
     "SettingsAppearance",
+    "SettingsArchive",
     "GitOverview",
   ],
   routeParamList: {},
@@ -230,11 +232,45 @@ it("opens the room from Home for what a member runs or finished, not the member'
   expect(alone.routes[1]).toMatchObject(threadB);
 });
 
+it("reuses the room on top for repeated pushes unless native Back is popping it", () => {
+  const archive = push(home(), "SettingsArchive");
+  const params = { environmentId: "env", roomId: "r" };
+  const room = push(archive, "RoomChat", params);
+  const repeated = push(room, "RoomChat", params);
+  expect(repeated).toBe(room);
+  expect(apply(repeated, StackActions.pop()).routes).toEqual(archive.routes);
+
+  setNativelyPoppingWorkspaceRoute(room.routes[room.index]?.key ?? null);
+  try {
+    expect(push(room, "RoomChat", params).index).toBe(room.index + 1);
+  } finally {
+    setNativelyPoppingWorkspaceRoute(null);
+  }
+});
+
 it("keeps the source thread on Back and reuses its room across repeated member visits", () => {
   const thread = select(home(), threadA);
   const params = { environmentId: "env", roomId: "r" };
   const room = push(thread, "RoomChat", params);
   expect(apply(room, StackActions.pop()).routes).toEqual(thread.routes);
+  expect(workspaceDetailIsBelow(room, threadA)).toBe(true);
+  expect(workspaceDetailIsBelow(room, threadB)).toBe(false);
+  expect(
+    workspaceDetailIsBelow(room, {
+      name: "Thread",
+      params: { ...threadA.params, environmentId: "other" },
+    }),
+  ).toBe(false);
+  const member = push(room, "Thread", threadB.params);
+  expect(
+    workspaceDetailIsBelow(member, { name: "RoomChat", params: { ...params, title: "Updated" } }),
+  ).toBe(true);
+  expect(push(member, "RoomChat", { ...params, roomId: "other" }).index).toBe(member.index + 1);
+  expect(push(member, "RoomChat", { ...params, environmentId: "other" }).index).toBe(
+    member.index + 1,
+  );
+  const deeper = push(member, "Thread", threadA.params);
+  expect(push(deeper, "RoomChat", params).index).toBe(deeper.index + 1);
   let current = room;
   for (let i = 0; i < 3; i++) {
     current = push(push(current, "Thread", threadB.params), "RoomChat", params);

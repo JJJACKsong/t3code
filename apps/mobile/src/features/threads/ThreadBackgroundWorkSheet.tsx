@@ -185,24 +185,26 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                         phone && "px-4 py-3",
                       )}
                     >
-                      <View className="flex-row items-center gap-2">
-                        <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-sm">
-                          {title}
-                        </Text>
-                        {status ? (
-                          <Text
-                            className={cn(
-                              "text-xs",
-                              request ? "text-adaptive-sky-600-400" : "text-foreground-muted",
-                            )}
-                          >
-                            {status}
-                          </Text>
-                        ) : null}
-                        {agent?.startedAt ? <AgentElapsed subagent={agent} /> : null}
-                      </View>
+                      <Text numberOfLines={2} className="min-w-0 font-t3-medium text-sm">
+                        {title}
+                      </Text>
+                      {status || agent?.startedAt ? (
+                        <View className="flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
+                          {status ? (
+                            <Text
+                              className={cn(
+                                "text-xs",
+                                request ? "text-adaptive-sky-600-400" : "text-foreground-muted",
+                              )}
+                            >
+                              {status}
+                            </Text>
+                          ) : null}
+                          {agent?.startedAt ? <AgentElapsed subagent={agent} /> : null}
+                        </View>
+                      ) : null}
                       {progress && progress !== title ? (
-                        <Text numberOfLines={1} className="text-xs text-foreground-muted">
+                        <Text numberOfLines={2} className="text-xs text-foreground-muted">
                           {progress}
                         </Text>
                       ) : null}
@@ -423,7 +425,7 @@ function WatchRow({
         <Text className="font-t3-medium text-sm" numberOfLines={2}>
           {title}
         </Text>
-        <View className="flex-row items-center gap-2">
+        <View className="flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
           <PullRequestDiffStats
             additions={pr?.additions ?? 0}
             deletions={pr?.deletions ?? 0}

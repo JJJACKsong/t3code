@@ -6,6 +6,9 @@ import * as NodeVM from "node:vm";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  BACK_TO_LATEST_MIN_DISTANCE,
+  BACK_TO_LATEST_VIEWPORT_RATIO,
+  isAwayFromChatEnd,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
@@ -92,5 +95,49 @@ describe("patched LegendList end detection in the thread feed", () => {
       "a feed pulled to its start edge (scroll -116) is 77.8pt from its end",
     ).toBe(false);
     expect(isAtEnd(-114), "a feed just below its start edge is 75.8pt from its end").toBe(false);
+  });
+});
+
+describe("isAwayFromChatEnd", () => {
+  it("stays false at the end or before the viewport has a positive height", () => {
+    expect(isAwayFromChatEnd({ atEnd: true, distanceFromEnd: 1000, scrollLength: 800 })).toBe(
+      false,
+    );
+    expect(isAwayFromChatEnd({ atEnd: false, distanceFromEnd: 1000, scrollLength: 0 })).toBe(false);
+    expect(isAwayFromChatEnd({ atEnd: false, distanceFromEnd: 1000, scrollLength: -10 })).toBe(
+      false,
+    );
+  });
+
+  it("ignores small drags and short keyboard-open viewports below the minimum distance", () => {
+    expect(isAwayFromChatEnd({ atEnd: false, distanceFromEnd: 140, scrollLength: 280 })).toBe(
+      false,
+    );
+    expect(
+      isAwayFromChatEnd({
+        atEnd: false,
+        distanceFromEnd: BACK_TO_LATEST_MIN_DISTANCE,
+        scrollLength: 280,
+      }),
+    ).toBe(false);
+    expect(
+      isAwayFromChatEnd({
+        atEnd: false,
+        distanceFromEnd: BACK_TO_LATEST_MIN_DISTANCE + 1,
+        scrollLength: 280,
+      }),
+    ).toBe(true);
+  });
+
+  it("uses the viewport ratio once it exceeds the minimum distance", () => {
+    const scrollLength = 800;
+    const threshold = scrollLength * BACK_TO_LATEST_VIEWPORT_RATIO;
+    expect(threshold).toBeGreaterThan(BACK_TO_LATEST_MIN_DISTANCE);
+    expect(isAwayFromChatEnd({ atEnd: false, distanceFromEnd: threshold, scrollLength })).toBe(
+      false,
+    );
+    expect(isAwayFromChatEnd({ atEnd: false, distanceFromEnd: threshold + 1, scrollLength })).toBe(
+      true,
+    );
   });
 });

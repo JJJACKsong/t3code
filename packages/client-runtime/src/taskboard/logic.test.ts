@@ -196,6 +196,18 @@ describe("resolveTargetProjectForTask", () => {
     ).toBeNull();
   });
 
+  it("prefers titles over earlier directory matches and keeps the first tied project", () => {
+    const titled = { ...projects[1]!, title: " Workbench " };
+    const tied = { ...projects[0]!, title: "workbench" };
+    const candidates = [...projects, titled, tied];
+    expect(
+      resolveTargetProjectForTask({ projectId: "", repo: "WORKBENCH" }, candidates, envA),
+    ).toBe(titled);
+    expect(
+      resolveTargetProjectForTask({ projectId: "proj-a1", repo: "WORKBENCH" }, candidates, envA),
+    ).toBe(projects[0]);
+  });
+
   it("never leaks matches across environments", () => {
     expect(
       resolveTargetProjectForTask({ projectId: "proj-a1", repo: "t3code" }, projects, envB),

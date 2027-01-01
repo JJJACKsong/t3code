@@ -844,6 +844,9 @@ describe("mobile composer drafts", () => {
 
   it("inserts context at the saved caret and retains its payload through persistence and restore", () => {
     const draftKey = "context-environment:context-thread";
+    const empty = appAtomRegistry.get(composerDraftsAtom);
+    setComposerDraftContext(draftKey, undefined);
+    expect(appAtomRegistry.get(composerDraftsAtom)).toBe(empty);
     const record = {
       version: 1 as const,
       kind: "terminal" as const,
@@ -864,6 +867,9 @@ describe("mobile composer drafts", () => {
     });
     const draft = getComposerDraftSnapshot(draftKey);
     expect(draft.text).toBe(`Fix ${reference} next`);
+    const beforeEcho = appAtomRegistry.get(composerDraftsAtom);
+    setComposerDraftContext(draftKey, { version: 1, records: [{ ...record }] });
+    expect(appAtomRegistry.get(composerDraftsAtom)).toBe(beforeEcho);
     const decoded = decodePersistedComposerState(
       JSON.parse(JSON.stringify({ schemaVersion: 1, drafts: { [draftKey]: draft } })),
     ).drafts[draftKey];

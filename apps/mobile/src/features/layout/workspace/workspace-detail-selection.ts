@@ -65,6 +65,14 @@ export function setNativelyPoppingWorkspaceRoute(key: string | null) {
   nativelyPoppingRoute = key;
 }
 
+export function workspaceDetailIsBelow(
+  state: NavigationState | undefined,
+  detail: WorkspaceDetail,
+) {
+  const previous = state?.routes[state.index - 1];
+  return !!previous && previous.key !== nativelyPoppingRoute && showsDetail(previous, detail);
+}
+
 /**
  * The root stack after selecting `detail`: Home, then the detail alone. The route already showing
  * it, or else the detail column's current page of the same kind, keeps its key, so the column
@@ -102,13 +110,12 @@ function pushOntoShownDetail(
   if (action.type !== "PUSH") return undefined;
   const { name, params } = action.payload as { readonly name: string; readonly params?: object };
   if (name === "RoomChat") {
-    // Return to the group below, or going between a group and its members would grow the stack.
-    const index = state.routes.findLastIndex(
-      (route) =>
-        route.key !== nativelyPoppingRoute &&
-        showsDetail(route, { name, params } as WorkspaceDetail),
-    );
-    return index < 0 ? undefined : { ...state, index, routes: state.routes.slice(0, index + 1) };
+    const detail = { name, params } as WorkspaceDetail;
+    const top = state.routes[state.index];
+    if (top && top.key !== nativelyPoppingRoute && showsDetail(top, detail)) return state;
+    if (!workspaceDetailIsBelow(state, detail)) return undefined;
+    const index = state.index - 1;
+    return { ...state, index, routes: state.routes.slice(0, index + 1) };
   }
   if (name !== "PullRequest" && name !== "Issue") return undefined;
   const top = state.routes[state.index];

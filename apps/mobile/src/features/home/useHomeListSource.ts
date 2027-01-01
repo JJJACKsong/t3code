@@ -36,6 +36,7 @@ import { useThreadListActions } from "./useThreadListActions";
 /** What a home thread list shows and does, before any layout: its threads, filters and actions. */
 export function useHomeListSource(input: {
   readonly visible: boolean;
+  readonly freezeDraftsFor?: string | undefined;
   readonly searchQuery: string;
   readonly onSearchQueryChange: (query: string) => void;
   /** Runs before a thread opens over the list. */
@@ -92,7 +93,7 @@ export function useHomeListSource(input: {
   };
 
   const actions = useThreadListActions();
-  const pendingTasks = usePendingNewTasks();
+  const pendingTasks = usePendingNewTasks(input.freezeDraftsFor);
   const { openPendingTask, confirmDeletePendingTask } = usePendingTaskListActions(openThread);
   const machines = useAtomValue(
     threadListEnvironmentsAtom,

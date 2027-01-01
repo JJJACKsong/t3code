@@ -6,6 +6,7 @@ import { FlatList } from "react-native-gesture-handler";
 import { AppText } from "../ui/AppText";
 import { PhoneSheet } from "./PhoneSheet";
 import { PhoneSheetWindow } from "./PhoneSheetWindow";
+import { SheetTitle } from "./SheetAction";
 import { PhoneText } from "./PhoneText";
 import { PressMorph } from "./PressMorph";
 import { usePhoneColors } from "./phoneTheme";
@@ -66,16 +67,8 @@ export function FullTextSheet(props: {
       label={content?.title ?? ""}
       onClose={props.onClose}
       onClosed={() => content?.onRead?.()}
+      header={<SheetTitle>{content?.title ?? ""}</SheetTitle>}
     >
-      <PhoneText
-        size={18}
-        weight="bold"
-        accessibilityRole="header"
-        color={colors.text}
-        style={{ marginHorizontal: 6, marginBottom: 12 }}
-      >
-        {content?.title}
-      </PhoneText>
       <View
         style={{
           flexShrink: 1,

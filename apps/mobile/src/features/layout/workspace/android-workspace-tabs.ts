@@ -5,22 +5,29 @@ import {
   settingsNavigationState,
   settingsOpenIn,
 } from "../../settings/settings-navigation";
+import type { PhoneHomeTab } from "../../home/phone/phoneHomeNavigation";
 import type { WorkspaceTab } from "./workspace-tabs-state";
 import { rememberedSettingsPage, workspaceSelectionsIn } from "./workspace-tab-navigation";
 
 /** Settings joins the two list tabs as a top-level Android destination. */
 export type AndroidWorkspaceNavigationTab = WorkspaceTab | "settings";
 
-const WORKSPACE_ROUTES = new Set(["Home", "Thread", "PullRequest", "Issue"]);
+export interface WorkspaceSelection {
+  readonly tab: WorkspaceTab;
+  readonly phone?: PhoneHomeTab | "dismiss";
+}
+
+const WORKSPACE_ROUTES = new Set(["Home", "Thread", "RoomChat", "PullRequest", "Issue"]);
 
 /** The Settings tab resets over Home alone so stale chat and PR history is dropped. */
 export function androidWorkspaceTabNavigationState(
   state: NavigationState,
-  tab: AndroidWorkspaceNavigationTab,
+  destination: WorkspaceSelection | "settings",
   columns = false,
 ) {
-  const home = androidWorkspaceNavigationState(state);
-  if (tab !== "settings") return home;
+  if (destination !== "settings") {
+    return androidWorkspaceNavigationState(state, { workspaceSelection: destination });
+  }
   const page = columns
     ? rememberedSettingsPage(workspaceSelectionsIn(state.routes, {}))
     : undefined;
@@ -35,4 +42,12 @@ export function androidWorkspaceSettingsOpen(state: NavigationState): boolean {
       .slice(0, state.index + 1)
       .filter((route) => WORKSPACE_ROUTES.has(route.name) || isSettingsRoute(route.name)),
   );
+}
+
+/** True when SettingsArchive was pushed directly from Home/More without a Settings root route. */
+export function androidStandaloneArchiveOpen(state: NavigationState): boolean {
+  const routes = state.routes
+    .slice(0, state.index + 1)
+    .filter((route) => WORKSPACE_ROUTES.has(route.name) || isSettingsRoute(route.name));
+  return !settingsOpenIn(routes) && routes.at(-1)?.name === "SettingsArchive";
 }

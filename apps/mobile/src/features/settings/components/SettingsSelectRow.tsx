@@ -38,7 +38,7 @@ export function SettingsSelectRow(props: {
             : "min-h-14 flex-row items-center gap-3 px-4 py-3"
         }
       >
-        <Text textRole="body" className="text-foreground">
+        <Text textRole="body" className="shrink text-foreground">
           {props.label}
         </Text>
         {value}
@@ -59,7 +59,7 @@ export function SettingsSelectRow(props: {
             : "min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
         }
       >
-        <Text textRole="body" className="text-foreground">
+        <Text textRole="body" className="shrink text-foreground">
           {props.label}
         </Text>
         {value}

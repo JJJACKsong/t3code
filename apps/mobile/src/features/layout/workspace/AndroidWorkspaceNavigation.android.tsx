@@ -1,10 +1,12 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { use } from "react";
 import {
   NAVIGATION_TAB_LABELS,
   selectedNavigationTab,
   visibleNavigationTabs,
 } from "./navigation-tab-order";
 import { requireNativeView } from "expo";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { CommonActions, useNavigation } from "@react-navigation/native";
 import {
   Keyboard,
@@ -24,12 +26,16 @@ import { androidWorkspaceNavigationColors } from "./android-workspace-navigation
 import {
   androidWorkspaceTabNavigationState,
   type AndroidWorkspaceNavigationTab,
+  type WorkspaceSelection,
 } from "./android-workspace-tabs";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
+import { dismissPhoneHomeSheet, phoneHomePageAtom } from "../../home/phone/phoneHomeNavigation";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
+import { usePhoneScreen } from "../useAndroidPhone";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import { useNavigationTabOrder, useHiddenNavigationTabs } from "./navigation-tabs";
+import { useApplyWorkspaceSelection } from "./useAndroidWorkspaceTabSelection";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import {
   FLOATING_TABS,
@@ -40,6 +46,20 @@ import {
 // Matches RAIL_WIDTH in the native rail.
 export const ANDROID_WORKSPACE_RAIL_WIDTH = 72;
 
+type NativeWorkspaceTab = AndroidWorkspaceNavigationTab | "reminders";
+
+const PHONE_BOTTOM_TABS = ["reminders", "threads", "usage", "settings"] as const;
+
+function workspaceDestination(
+  tab: NativeWorkspaceTab,
+  phone: boolean,
+): WorkspaceSelection | "settings" {
+  if (tab === "settings") return tab;
+  if (tab === "reminders") return { tab: "threads", phone: "now" };
+  if (!phone) return { tab };
+  return { tab, phone: tab === "threads" ? "chats" : "dismiss" };
+}
+
 interface NativeNavigationProps extends ViewProps {
   readonly rail: boolean;
   readonly floating: boolean;
@@ -47,7 +67,7 @@ interface NativeNavigationProps extends ViewProps {
   readonly tabTitles: Readonly<Record<string, string>>;
   readonly expandedTabTitles: Readonly<Record<string, string>>;
   readonly newThreadTitle: string;
-  readonly selectedTab: AndroidWorkspaceNavigationTab;
+  readonly selectedTab: NativeWorkspaceTab | "";
   readonly dark: boolean;
   readonly textScale: number;
   readonly newEnabled: boolean;
@@ -61,7 +81,7 @@ interface NativeNavigationProps extends ViewProps {
   readonly actionColor: number;
   readonly actionContentColor: number;
   readonly onTabSelected: (
-    event: NativeSyntheticEvent<{ readonly tab: AndroidWorkspaceNavigationTab }>,
+    event: NativeSyntheticEvent<{ readonly tab: NativeWorkspaceTab }>,
   ) => void;
   readonly onNewThread: () => void;
   readonly onOverlayChange: (event: NativeSyntheticEvent<{ readonly overlay: boolean }>) => void;
@@ -71,6 +91,17 @@ const TAB_TITLES = {
   ...NAVIGATION_TAB_LABELS,
   threads: msg({ context: "navigation tab, list of chat threads" })`Chats`,
   settings: msg("Settings"),
+};
+
+const PHONE_TAB_TITLES: Readonly<Record<(typeof PHONE_BOTTOM_TABS)[number], string | Msg>> = {
+  reminders: msg({
+    context: "Android phone bottom navigation tab: what needs you, runs and finished",
+  })`Reminders`,
+  threads: msg({
+    context: "Android phone bottom navigation tab: rooms and conversations",
+  })`Chats`,
+  usage: NAVIGATION_TAB_LABELS.usage,
+  settings: TAB_TITLES.settings,
 };
 
 const NativeNavigation = requireNativeView<NativeNavigationProps>("T3WorkspaceNavigation");
@@ -91,6 +122,7 @@ export function AndroidWorkspaceNavigation(props: {
   readonly onOverlayChange?: (overlay: boolean) => void;
 }) {
   const workspace = useWorkspaceTabs()!;
+  const applySelection = useApplyWorkspaceSelection();
   const gt = useGT();
   const m = useMessages();
   const order = useNavigationTabOrder();
@@ -101,22 +133,44 @@ export function AndroidWorkspaceNavigation(props: {
   const toolbar = useToolbarLayout();
   const connectionState = useWorkspaceConnectionState();
   const keyboardVisible = useSoftKeyboardShowing();
+  const registry = use(RegistryContext);
   const { layout } = useAdaptiveWorkspaceLayout();
+  const phone = usePhoneScreen();
+  const phoneHomePage = useAtomValue(phoneHomePageAtom);
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
   const { scale, fabSize } = useAndroidControlSizing();
   const window = useWindowDimensions();
   const rail = Boolean(props.rail);
-  const floating = !rail && Boolean(props.floating);
-  const tabs = [...visibleNavigationTabs(order, hidden, rail ? 5 : 4), "settings" as const];
+  const usePhoneBar = phone && !layout.usesSplitView && !rail;
+  const floating = !rail && !usePhoneBar && Boolean(props.floating);
+  const tabs: readonly NativeWorkspaceTab[] = usePhoneBar
+    ? PHONE_BOTTOM_TABS.filter(
+        (tab) => tab === "settings" || !hidden.includes(tab === "reminders" ? "threads" : tab),
+      )
+    : [...visibleNavigationTabs(order, hidden, rail ? 5 : 4), "settings" as const];
   const { containerColor, indicatorColor, selectedColor, unselectedColor } =
     androidWorkspaceNavigationColors(colors, rail, floating);
-  const selectedTab = selectedNavigationTab(
-    order,
-    workspace.state.selectedTab,
-    root?.settingsOpen ?? false,
-    hidden,
-    rail ? 5 : 4,
-  );
+  const selectedTab: NativeWorkspaceTab | "" = usePhoneBar
+    ? root?.settingsOpen
+      ? "settings"
+      : root?.standaloneArchiveOpen
+        ? ""
+        : workspace.state.selectedTab === "usage"
+          ? "usage"
+          : workspace.state.selectedTab === "threads"
+            ? phoneHomePage === "now"
+              ? "reminders"
+              : phoneHomePage === "chats"
+                ? "threads"
+                : ""
+            : ""
+    : selectedNavigationTab(
+        order,
+        workspace.state.selectedTab,
+        root?.settingsOpen ?? false,
+        hidden,
+        rail ? 5 : 4,
+      );
   // FloatingWorkspaceTabs starts the bar at the left inset, so a cutout narrows the room.
   const barWidth = floatingTabsBarWidth(props.paneWidth ?? window.width, insets.left);
   const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, barWidth, props.fillWidth);
@@ -138,7 +192,16 @@ export function AndroidWorkspaceNavigation(props: {
         rail={rail}
         floating={floating}
         tabs={tabs}
-        tabTitles={Object.fromEntries(tabs.map((tab) => [tab, m(TAB_TITLES[tab])]))}
+        tabTitles={Object.fromEntries(
+          tabs.map((tab) => [
+            tab,
+            m(
+              usePhoneBar
+                ? PHONE_TAB_TITLES[tab as (typeof PHONE_BOTTOM_TABS)[number]]
+                : TAB_TITLES[tab as AndroidWorkspaceNavigationTab],
+            ),
+          ]),
+        )}
         expandedTabTitles={{ pullRequests: gt`Pull requests` }}
         newThreadTitle={gt`New thread`}
         selectedTab={selectedTab}
@@ -156,22 +219,16 @@ export function AndroidWorkspaceNavigation(props: {
         actionContentColor={nativeColor(colors["--color-primary-foreground"])}
         onTabSelected={(event) => {
           Keyboard.dismiss();
-          const tab = event.nativeEvent.tab;
-          if (tab !== "settings") workspace.dispatch({ type: "select", tab });
-          // Reset the root stack even when a nested settings navigator has focus.
-          // The provider renders inside the root stack's layout, so the container's root state is
-          // that stack's current state.
-          const rootState = rootNavigationRef.getRootState();
-          // Between list tabs over Home alone the reset changes nothing, but its new state object
-          // still re-renders every screen that reads focus.
-          const alreadyHome =
-            tab !== "settings" &&
-            rootState?.routes.length === 1 &&
-            rootState.routes[0]?.name === "Home";
-          if (root && rootState && !alreadyHome) {
+          const destination = workspaceDestination(event.nativeEvent.tab, usePhoneBar);
+          const state = rootNavigationRef.getRootState();
+          const atHome = state?.routes.length === 1 && state.routes[0]?.name === "Home";
+          if (atHome && destination !== "settings") {
+            applySelection(destination);
+          } else if (root && state) {
+            if (atHome && usePhoneBar) dismissPhoneHomeSheet(registry);
             navigation.dispatch({
               ...CommonActions.reset(
-                androidWorkspaceTabNavigationState(rootState, tab, layout.usesSplitView),
+                androidWorkspaceTabNavigationState(state, destination, layout.usesSplitView),
               ),
               target: root.key,
             });

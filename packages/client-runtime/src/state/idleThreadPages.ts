@@ -1,9 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type * as Atom from "effect/reactivity/Atom";
+import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import { threadKey } from "./entities.ts";
+import type { EnvironmentCatalogState } from "./connections.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { isThreadRunWorking } from "./threadInbox.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
@@ -16,54 +16,89 @@ type ListedThread = Pick<EnvironmentThreadShell, "environmentId" | "id" | "settl
   Parameters<typeof effectiveSnoozed>[0];
 
 interface SeenThread {
-  readonly environmentId: EnvironmentId;
   readonly working: boolean;
   readonly runId: string | null;
   readonly finished: boolean;
 }
 
-/**
- * The listed threads that stopped working since `seen`, newest first, and the next `seen`.
- * An environment's first rows are never returned: at launch that is every row. A finished row that
- * joins them later started and finished since, and one that leaves the list keeps its last state.
- */
-export function threadsThatWentIdle(
-  seen: ReadonlyMap<string, SeenThread>,
-  threads: ReadonlyArray<ListedThread>,
-  now: string,
-): {
-  readonly seen: ReadonlyMap<string, SeenThread>;
-  readonly idle: ReadonlyArray<ScopedThreadRef>;
-} {
-  const next = new Map(seen);
-  const listed = new Set(Array.from(seen.values(), (thread) => thread.environmentId));
-  const idle: ListedThread[] = [];
-  for (const thread of threads) {
-    const key = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
-    // A guest request leaves the run going, so its finish must still save the page.
-    const working = isThreadRunWorking(thread);
-    const runId = thread.latestRun?.runId ?? null;
-    const finished = (thread.latestRun?.completedAt ?? null) !== null;
-    const previous = seen.get(key);
-    next.set(key, { environmentId: thread.environmentId, working, runId, finished });
-    if (working) continue;
-    // A run can start, or resume from a pause, and finish between two updates.
-    const unchanged =
-      previous === undefined
-        ? !finished || !listed.has(thread.environmentId)
-        : !previous.working && previous.runId === runId && previous.finished === finished;
-    if (unchanged) continue;
-    if (thread.settledOverride === "settled" || effectiveSnoozed(thread, { now })) continue;
-    idle.push(thread);
-  }
-  const finishedAt = (thread: ListedThread) => thread.latestRun?.completedAt ?? "";
-  return {
-    seen: next,
-    idle: idle
+const MAX_ABSENT_PER_ENVIRONMENT = 512;
+
+export function createIdleThreadIndex() {
+  const environments = new Map<
+    EnvironmentId,
+    {
+      initialized: boolean;
+      active: Map<string, SeenThread>;
+      absent: Map<string, SeenThread>;
+    }
+  >();
+  let previousRows: ReadonlyArray<ListedThread> = [];
+
+  function update(
+    threads: ReadonlyArray<ListedThread>,
+    now: string,
+    catalog?: Pick<EnvironmentCatalogState, "entries">,
+  ): ReadonlyArray<ScopedThreadRef> {
+    if (catalog) {
+      for (const id of environments.keys()) {
+        if (!catalog.entries.has(id)) environments.delete(id);
+      }
+    }
+    if (threads === previousRows) return [];
+    // Only displaced rows can have left. Restore them before trimming so a reorder is lossless.
+    for (let i = 0; i < previousRows.length; i++) {
+      const old = previousRows[i]!;
+      const next = threads[i];
+      if (old === next || (old.id === next?.id && old.environmentId === next.environmentId))
+        continue;
+      const env = environments.get(old.environmentId);
+      const row = env?.active.get(old.id);
+      if (env && row) {
+        env.active.delete(old.id);
+        env.absent.set(old.id, row);
+      }
+    }
+    const idle: ListedThread[] = [];
+    for (let i = 0; i < threads.length; i++) {
+      const thread = threads[i]!;
+      if (thread === previousRows[i]) continue;
+      let env = environments.get(thread.environmentId);
+      if (!env) {
+        env = { initialized: false, active: new Map(), absent: new Map() };
+        environments.set(thread.environmentId, env);
+      }
+      const previous = env.active.get(thread.id) ?? env.absent.get(thread.id);
+      const restored = env.absent.delete(thread.id);
+      const working = isThreadRunWorking(thread);
+      const runId = thread.latestRun?.runId ?? null;
+      const finished = thread.latestRun?.completedAt != null;
+      if (
+        previous?.working === working &&
+        previous.runId === runId &&
+        previous.finished === finished
+      ) {
+        if (restored) env.active.set(thread.id, previous);
+        continue;
+      }
+      env.active.set(thread.id, { working, runId, finished });
+      if (working || (!previous && (!finished || !env.initialized))) continue;
+      if (thread.settledOverride === "settled" || effectiveSnoozed(thread, { now })) continue;
+      idle.push(thread);
+    }
+    previousRows = threads;
+    for (const env of environments.values()) {
+      env.initialized = true;
+      while (env.absent.size > MAX_ABSENT_PER_ENVIRONMENT) {
+        env.absent.delete(env.absent.keys().next().value!);
+      }
+    }
+    const finishedAt = (thread: ListedThread) => thread.latestRun?.completedAt ?? "";
+    return idle
       .sort((left, right) => finishedAt(right).localeCompare(finishedAt(left)))
       .slice(0, MAX_IDLE_PAGES_PER_UPDATE)
-      .map((thread) => ({ environmentId: thread.environmentId, threadId: thread.id })),
-  };
+      .map((thread) => ({ environmentId: thread.environmentId, threadId: thread.id }));
+  }
+  return { update };
 }
 
 /**
@@ -71,17 +106,23 @@ export function threadsThatWentIdle(
  * page is on the device before the user opens it. Returns the stop.
  */
 export function startIdleThreadPageSaver(input: {
+  readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly registry: AtomRegistry.AtomRegistry;
   /** The rows a thread list can show: no archived rows and no subagents shown under a parent. */
   readonly threadsAtom: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
   readonly save: (ref: ScopedThreadRef) => void;
 }): () => void {
-  let seen: ReadonlyMap<string, SeenThread> = new Map();
-  const update = (threads: ReadonlyArray<EnvironmentThreadShell>) => {
-    // oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
-    const result = threadsThatWentIdle(seen, threads, new Date().toISOString());
-    seen = result.seen;
-    for (const ref of result.idle) input.save(ref);
-  };
-  return input.registry.subscribe(input.threadsAtom, update, { immediate: true });
+  const index = createIdleThreadIndex();
+  const source = Atom.make((get) => ({
+    threads: get(input.threadsAtom),
+    catalog: get(input.catalogValueAtom),
+  }));
+  return input.registry.subscribe(
+    source,
+    ({ threads, catalog }) => {
+      // oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
+      for (const ref of index.update(threads, new Date().toISOString(), catalog)) input.save(ref);
+    },
+    { immediate: true },
+  );
 }

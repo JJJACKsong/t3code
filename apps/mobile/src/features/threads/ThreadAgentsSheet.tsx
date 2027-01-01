@@ -676,32 +676,36 @@ function AgentRowBody(props: {
               </Text>
             </>
           ) : null}
-          <MetaSeparator />
-          <SubagentMetadataSegments
-            environmentId={tree.environmentId}
-            subagent={displaySubagent}
-            hoisted={{
-              providerLookup: tree.providerLookup,
-              parentShell: tree.shellsById.get(row.parentThreadId) ?? tree.parentShell,
-              childShell: row.childShell,
-              projectsById: tree.projectsById,
-            }}
-          />
         </>
       }
       footer={
-        presentation.detail ? (
-          <Text
-            textRole="label"
-            numberOfLines={3}
-            className={cn(
-              "text-foreground-muted",
-              presentation.tone === "failed" && SUBAGENT_TONE_TEXT_CLASS.failed,
-            )}
-          >
-            {presentation.detail}
-          </Text>
-        ) : null
+        <View className="min-w-0 gap-1">
+          <View className="min-w-0 flex-row flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            <SubagentMetadataSegments
+              environmentId={tree.environmentId}
+              subagent={displaySubagent}
+              wrap
+              hoisted={{
+                providerLookup: tree.providerLookup,
+                parentShell: tree.shellsById.get(row.parentThreadId) ?? tree.parentShell,
+                childShell: row.childShell,
+                projectsById: tree.projectsById,
+              }}
+            />
+          </View>
+          {presentation.detail ? (
+            <Text
+              textRole="label"
+              numberOfLines={3}
+              className={cn(
+                "text-foreground-muted",
+                presentation.tone === "failed" && SUBAGENT_TONE_TEXT_CLASS.failed,
+              )}
+            >
+              {presentation.detail}
+            </Text>
+          ) : null}
+        </View>
       }
       onPress={target === null ? undefined : () => tree.onOpen(target, displaySubagent.title)}
       accessibilityHint={

@@ -114,6 +114,25 @@ describe("mobile connection storage", () => {
   });
 
   it.effect(
+    "starts both preference reads before SQLite settles and recovers from a failed fallback",
+    () =>
+      Effect.gen(function* () {
+        const gate = Promise.withResolvers<void>();
+        mocks.database.getFirstAsync.mockImplementationOnce(async () => {
+          await gate.promise;
+          return { user_version: 1 };
+        });
+        mocks.getItemAsync.mockImplementationOnce(async () => {
+          gate.resolve();
+          throw new Error("secure storage unavailable");
+        });
+        mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 17 }), 10);
+        expect(yield* loadPreferences).toEqual({ baseFontSize: 17 });
+        expect(mocks.getItemAsync.mock.calls).toEqual([["t3code.preferences.fallback"]]);
+      }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect(
     "reads stored preferences once at launch and saves a settled toggle with one write",
     () =>
       Effect.gen(function* () {

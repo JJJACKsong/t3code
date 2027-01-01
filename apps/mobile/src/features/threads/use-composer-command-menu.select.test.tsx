@@ -53,7 +53,6 @@ vi.mock("../../state/server", async () => {
 
 import * as Effect from "effect/Effect";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { useVisibleThreadShells } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
@@ -227,7 +226,7 @@ it("follows the selected command across edits only while it remains eligible", a
   act(() => root.unmount());
 });
 
-it("gates visible thread shell subscriptions until @ is typed and reflects live opens.score ranking", async () => {
+it("gates visible thread shell subscriptions to the active @ query and reflects live opens.score ranking", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const environmentId = EnvironmentId.make("env-1");
   const now = Date.parse("2026-12-01T00:00:00.000Z");
@@ -249,7 +248,6 @@ it("gates visible thread shell subscriptions until @ is typed and reflects live 
       draftMessage,
       ownerKey: "draft",
       environmentId,
-      threadShells: useVisibleThreadShells(draftMessage.includes("@")),
       projectCwd: null,
       selectedProviderStatus: null,
       hasThread: true,
@@ -301,6 +299,15 @@ it("gates visible thread shell subscriptions until @ is typed and reflects live 
       .filter((item) => item.type === "thread")
       .map((item) => item.thread.threadId);
     expect(idsAfter?.[0]).toBe(ThreadId.make("t6"));
+
+    for (const text of ["see @alpha then type", "email@example.com", "see @", "`@alpha"]) {
+      await renderDraft(text);
+      const before = renders;
+      await act(async () => {
+        appAtomRegistry.set(visibleThreadShellsAtom, [...initialShells]);
+      });
+      expect(renders, text).toBe(before);
+    }
   } finally {
     act(() => root.unmount());
     appAtomRegistry.set(visibleThreadShellsAtom, []);

@@ -1,3 +1,5 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+
 export interface ReviewDiffCache<Diff> {
   /** The kept diff while its text and locale are unchanged, otherwise what `parse` returns. */
   readonly getOrParse: (input: {
@@ -73,5 +75,85 @@ export function createReviewMetadataCache<Diff extends object>() {
     const result = apply();
     applied.set(diff, { version, notice, result });
     return result;
+  };
+}
+
+/** One LRU across turn and worktree sections. A live query owns any text too large to retain. */
+export function createReviewSourceCache<Value>(maxBytes: number, notify: (group: string) => void) {
+  type Entry = {
+    environmentId: EnvironmentId;
+    group: string;
+    section: string;
+    bytes: number;
+  };
+  const entries = new Map<string, Entry>();
+  const groups = new Map<string, Map<string, Value>>();
+  const readers = new Map<string, number>();
+  let bytes = 0;
+  const keyOf = (group: string, section: string) => JSON.stringify([group, section]);
+  const remove = (key: string, entry: Entry) => {
+    bytes -= entry.bytes;
+    entries.delete(key);
+    const group = groups.get(entry.group)!;
+    group.delete(entry.section);
+    if (!group.size) groups.delete(entry.group);
+  };
+  return {
+    read: (group: string): ReadonlyMap<string, Value> | undefined => groups.get(group),
+    watch(group: string, section: string) {
+      const key = keyOf(group, section);
+      const entry = entries.get(key);
+      if (entry) {
+        entries.delete(key);
+        entries.set(key, entry);
+      }
+      readers.set(key, (readers.get(key) ?? 0) + 1);
+      return () => {
+        const count = readers.get(key) ?? 0;
+        if (count <= 1) readers.delete(key);
+        else readers.set(key, count - 1);
+      };
+    },
+    write(
+      environmentId: EnvironmentId,
+      group: string,
+      section: string,
+      value: Value | null,
+      characters: number,
+    ) {
+      const key = keyOf(group, section);
+      const previous = entries.get(key);
+      if (previous) remove(key, previous);
+      const changed = new Set<string>();
+      // Charge two bytes per UTF-16 code unit, and bound empty/metadata-only answers too.
+      const size = characters * 2;
+      if (value !== null && size <= maxBytes) {
+        for (const [oldKey, entry] of entries) {
+          if (bytes + size <= maxBytes && entries.size < 512) break;
+          if (readers.has(oldKey)) continue;
+          remove(oldKey, entry);
+          changed.add(entry.group);
+        }
+        if (bytes + size <= maxBytes && entries.size < 512) {
+          const sections = groups.get(group) ?? new Map<string, Value>();
+          sections.set(section, value);
+          groups.set(group, sections);
+          entries.set(key, { environmentId, group, section, bytes: size });
+          bytes += size;
+          changed.add(group);
+        }
+      }
+      if (previous) changed.add(group);
+      for (const id of changed) notify(id);
+    },
+    clear(environmentId?: EnvironmentId) {
+      const changed = new Set<string>();
+      for (const [key, entry] of entries) {
+        if (environmentId !== undefined && entry.environmentId !== environmentId) continue;
+        remove(key, entry);
+        changed.add(entry.group);
+      }
+      for (const group of changed) notify(group);
+    },
   };
 }

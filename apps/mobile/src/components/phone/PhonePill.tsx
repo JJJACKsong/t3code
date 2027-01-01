@@ -17,6 +17,7 @@ export function PhonePill(props: {
   readonly expanded?: boolean;
   readonly busy?: boolean;
   readonly wraps?: boolean;
+  readonly paddingHorizontal?: number;
   readonly onPress: () => void;
   readonly children: ReactNode;
 }) {
@@ -42,7 +43,7 @@ export function PhonePill(props: {
         flexDirection: "row",
         flexWrap: props.wraps ? "wrap" : "nowrap",
         columnGap: 6,
-        paddingHorizontal: 14,
+        paddingHorizontal: props.paddingHorizontal ?? 14,
         paddingVertical: 4,
       }}
     >

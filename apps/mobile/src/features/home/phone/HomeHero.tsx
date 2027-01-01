@@ -33,6 +33,7 @@ export function HomeHero(props: {
   readonly standing: HomeStanding;
   readonly mark: string;
   readonly title: string;
+  readonly subtitle?: string | undefined;
   readonly detail: string;
   readonly warning?: boolean;
   /** Counts up each time the last thing waiting anywhere was dealt with. */
@@ -49,15 +50,19 @@ export function HomeHero(props: {
   const bump = useSharedValue(1);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- springs the native shape to the state the page now shows
   useEffect(() => {
-    clear.set(withSpring(round, MORPH_SPRING));
-  }, [clear, round]);
+    clear.set(still ? round : withSpring(round, MORPH_SPRING));
+  }, [clear, round, still]);
   const shownMark = useRef(mark);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the number natively when it changes, not when the page opens
   useEffect(() => {
     if (shownMark.current === mark) return;
     shownMark.current = mark;
+    if (still) {
+      bump.set(1);
+      return;
+    }
     bump.set(withSequence(withTiming(0.2, { duration: 0 }), withSpring(1, FAST_SPRING)));
-  }, [bump, mark]);
+  }, [bump, mark, still]);
   const celebrated = useRef(celebration);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- plays the one-off native burst when a celebration is due
   useEffect(() => {
@@ -82,7 +87,7 @@ export function HomeHero(props: {
     <Pressable
       accessible
       accessibilityRole={props.onPress ? "button" : "header"}
-      accessibilityLabel={`${props.title}. ${props.detail}`}
+      accessibilityLabel={[props.title, props.subtitle, props.detail].filter(Boolean).join(". ")}
       accessibilityLiveRegion="polite"
       disabled={!props.onPress}
       onPress={props.onPress}
@@ -120,11 +125,16 @@ export function HomeHero(props: {
         </Animated.View>
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Animated.View key={props.title} entering={landFrom(14, 1)}>
+        <Animated.View key={props.title} entering={still ? undefined : landFrom(14, 1)}>
           <PhoneText size={22} lineHeight={1.3} weight="bold" color={colors.text}>
             {props.title}
           </PhoneText>
         </Animated.View>
+        {props.subtitle ? (
+          <PhoneText size={16} weight="semibold" numberOfLines={2} color={colors.text}>
+            {props.subtitle}
+          </PhoneText>
+        ) : null}
         <PhoneText size={14} color={colors.textMuted} style={{ marginTop: 4 }}>
           {props.detail}
         </PhoneText>

@@ -187,7 +187,6 @@ it("renders context percentage/total and TPS on phone ComposerChipRow, including
             } as never
           }
           context={{ window, tps, onOpen }}
-          full={false}
         >
           {null}
         </ComposerChipRow>,

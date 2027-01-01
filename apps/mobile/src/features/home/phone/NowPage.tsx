@@ -29,8 +29,9 @@ import {
 } from "./AskCard";
 import type { FullText } from "../../../components/phone/FullTextSheet";
 import { HomeHero } from "./HomeHero";
-import { PhoneRow, ProgressWave, SectionTitle } from "../../../components/phone/PhoneRow";
-import { landFrom, REFLOW, slideIn } from "../../../components/phone/motion";
+import { ThreadProgress } from "./ThreadProgress";
+import { PhoneRow, SectionTitle } from "../../../components/phone/PhoneRow";
+import { landFrom, usePhoneMotion, slideIn } from "../../../components/phone/motion";
 import { RoomMark, useRoomLabel } from "../../../components/phone/RoomMark";
 import { ShowMore } from "../../../components/phone/ShowMore";
 import { PhoneText } from "../../../components/phone/PhoneText";
@@ -41,6 +42,7 @@ import { WorkspaceIcon } from "../../../components/phone/WorkspaceIcon";
 import type { PageScroller } from "./ChatsPage";
 import type { HomeEntry } from "./homeEntryDetail";
 import { useHeldWhileTouched } from "./useHeldWhileTouched";
+import { useFabScroll } from "../FabScrollContext";
 import type { HomeRequests } from "./useHomeRequests";
 
 const PAGE_ROWS = 20;
@@ -49,6 +51,7 @@ const ROW_ICON = 36;
 const JUST_NOW_MS = 120_000;
 
 export interface NowPageProps {
+  readonly visible?: boolean;
   readonly overview: HomeOverview;
   readonly requests: HomeRequests;
   /** Results on their way off the page, by `env:thread`. */
@@ -90,11 +93,13 @@ export function NowPage(props: NowPageProps) {
     return () => clearTimeout(timer);
   }, []);
   const { environmentId, overview, requests } = props;
+  const onFabScroll = useFabScroll();
+  const reduceMotion = useReduceMotionEnabled();
   const scroller = useRef<ScrollViewInstance>(null);
   useImperativeHandle(
     props.scrollerRef,
-    () => ({ toTop: () => scroller.current?.scrollTo({ y: 0, animated: true }) }),
-    [],
+    () => ({ toTop: () => scroller.current?.scrollTo({ y: 0, animated: !reduceMotion }) }),
+    [reduceMotion],
   );
   const current = {
     environmentId,
@@ -110,6 +115,10 @@ export function NowPage(props: NowPageProps) {
       ref={scroller}
       {...held.touchProps}
       {...held.scrollProps}
+      onScroll={(event) => {
+        held.scrollProps.onScroll();
+        onFabScroll?.(event);
+      }}
       scrollEventThrottle={16}
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: props.paddingBottom }}
@@ -149,14 +158,14 @@ function NowContent(
     entry.room === null
       ? 0
       : (failedByRoomKey.get(`room:${entry.room.environmentId}:${entry.room.roomId}`) ?? 0);
-  const still = useReduceMotionEnabled();
+  const { reduceMotion: still, reflow } = usePhoneMotion();
   const [limits, setLimits] = useState({
     waiting: PAGE_ROWS,
     running: PAGE_ROWS,
     results: PAGE_ROWS,
   });
   const slide = (index: number) =>
-    arrival === null || still ? undefined : slideIn(arrival, index);
+    arrival === null || still ? undefined : index < 8 ? slideIn(arrival, index) : false;
   const cards = overview.waiting.filter((entry) => cardKeys.has(entry.key));
   const arrangement = cards
     .map(({ key }) => `${key} ${requests.requests.get(key)?.request?.key ?? ""}`)
@@ -197,7 +206,7 @@ function NowContent(
   };
   return (
     <>
-      <Animated.View layout={REFLOW} entering={slide(0)}>
+      <Animated.View layout={reflow} entering={slide(0) || undefined}>
         <Hero {...props} />
       </Animated.View>
       {cards.map((entry, index) => {
@@ -240,9 +249,10 @@ function NowContent(
         );
       })}
       {rest.length > 0 ? (
-        <Animated.View layout={REFLOW} style={{ gap: ROW_GAP }}>
+        <Animated.View layout={reflow} style={{ gap: ROW_GAP }}>
           {rest.map((entry, index) => (
             <WaitingRow
+              entering={slide(1 + cards.length + index)}
               key={entry.key}
               entry={entry}
               failedCount={roomFailedCount(entry)}
@@ -271,17 +281,19 @@ function NowContent(
           <SectionTitle entering={slide(runningFrom)}>{gt({
             context: "heading over the work that runs right now",
           })`In progress`}</SectionTitle>
-          <Animated.View layout={REFLOW} style={{ gap: ROW_GAP }}>
+          <Animated.View layout={reflow} style={{ gap: ROW_GAP }}>
             {unsent.map((task, index) => (
               <PhoneRow
                 key={task.key}
                 {...placeOf(task)}
                 title={task.title}
+                titleLines={2}
                 detail={
                   props.machineLink(task.environmentId) === "live"
                     ? gt`Not sent yet`
                     : gt`Sends once ${{ machine: props.machineName(task.environmentId) }} is back`
                 }
+                detailLines={2}
                 first={index === 0}
                 last={index === unsent.length - 1 && running.length === 0}
                 entering={slide(runningFrom + 1 + index) ?? landFrom(30)}
@@ -290,6 +302,7 @@ function NowContent(
             ))}
             {running.map(({ key, entry, entries }, index) => (
               <RunningRow
+                visible={props.visible ?? true}
                 key={key}
                 {...placeOf(entry)}
                 entry={entry}
@@ -324,7 +337,7 @@ function NowContent(
       {shownResults.length > 0 ? (
         <>
           <SectionTitle entering={slide(resultsFrom)}>{gt`Just finished, no hurry`}</SectionTitle>
-          <Animated.View layout={REFLOW} style={{ gap: ROW_GAP }}>
+          <Animated.View layout={reflow} style={{ gap: ROW_GAP }}>
             {shownResults.map(({ key, entry, entries }, index) => {
               const failedEntries = entries.filter((item) => item.outcome === "failed");
               const shownEntry = failedEntries[0] ?? entry;
@@ -443,7 +456,8 @@ function Hero(props: NowPageProps) {
         <HomeHero
           {...shared}
           mark="?"
-          title={offlineLine ?? ""}
+          title={offline.length === 1 ? gt`Not connected` : (offlineLine ?? "")}
+          subtitle={offline.length === 1 ? props.machineName(offline[0]!) : undefined}
           detail={gt`Whether something waits there shows once it is back.`}
           onPress={props.onOpenEnvironments}
         />
@@ -473,6 +487,7 @@ function Hero(props: NowPageProps) {
 }
 
 function WaitingRow(props: {
+  readonly entering?: false | ReturnType<typeof landFrom> | undefined;
   readonly entry: HomeWaitingEntry;
   readonly failedCount: number;
   readonly overline: string;
@@ -498,6 +513,7 @@ function WaitingRow(props: {
       : null;
   return (
     <PhoneRow
+      entering={props.entering}
       tone="accent"
       leading={
         entry.room ? <RoomMark people={entry.room.seatCount} color={colors.onAccent} /> : undefined
@@ -506,6 +522,7 @@ function WaitingRow(props: {
       title={line}
       titleLines={3}
       detail={[failedNote, entry.thread?.source.replySummary ?? asks].filter(Boolean).join(" · ")}
+      detailLines={2}
       first={props.first}
       last={props.last}
       onPress={props.onPress}
@@ -526,6 +543,7 @@ function useEntryText(entry: HomeRunningEntry | HomeFinishedEntry, line: string)
 }
 
 function RunningRow(props: {
+  readonly visible: boolean;
   readonly entry: HomeRunningEntry;
   /** How many work at once, where the row stands for a room. */
   readonly count: number;
@@ -538,7 +556,7 @@ function RunningRow(props: {
   readonly nowMs: number;
   readonly first: boolean;
   readonly last: boolean;
-  readonly entering?: ReturnType<typeof landFrom> | undefined;
+  readonly entering?: false | ReturnType<typeof landFrom> | undefined;
   readonly onPress: () => void;
 }) {
   const gt = useGT();
@@ -582,7 +600,9 @@ function RunningRow(props: {
       leading={props.leading}
       overline={overline}
       title={title}
+      titleLines={2}
       detail={detail}
+      detailLines={2}
       first={props.first}
       last={props.last}
       entering={props.entering}
@@ -598,7 +618,7 @@ function RunningRow(props: {
       onPress={props.onPress}
       trailing={
         <>
-          <ProgressWave progressKey={String(thread.source.itemCount)} />
+          <ThreadProgress visible={props.visible} thread={thread} />
           <PhoneText size={13} inControl color={colors.textMuted}>
             {time}
           </PhoneText>
@@ -618,7 +638,7 @@ function ResultRow(props: {
   readonly nowMs: number;
   readonly first: boolean;
   readonly last: boolean;
-  readonly entering?: ReturnType<typeof landFrom> | undefined;
+  readonly entering?: false | ReturnType<typeof landFrom> | undefined;
   readonly onPress: () => void;
   readonly onSeen: () => void;
 }) {
@@ -647,10 +667,12 @@ function ResultRow(props: {
       leading={props.leading}
       overline={props.overline}
       title={title}
+      titleLines={2}
       // The answer goes last, as the one part that may be long.
       detail={(failed ? [groupSummary, detail, ago] : [ago, groupSummary, detail])
         .filter(Boolean)
         .join(" · ")}
+      detailLines={2}
       first={props.first}
       last={props.last}
       entering={props.entering}

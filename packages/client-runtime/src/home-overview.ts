@@ -161,6 +161,60 @@ function repeatsSubagent(entry: HomeWaitingEntry, waiting: ReadonlyArray<HomeWai
 const newestFirst = (a: number | null, b: number | null) => (b ?? 0) - (a ?? 0);
 const byKey = (a: HomeEntry, b: HomeEntry) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 
+export function homeAttentionEnvironmentIds(input: {
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly rooms: ReadonlyArray<RoomCard>;
+  readonly environments: ReadonlyArray<HomeEnvironment>;
+  readonly now: string;
+}): ReadonlySet<EnvironmentId> {
+  const enabled = new Set(input.environments.map((item) => item.environmentId));
+  const ids = new Set<EnvironmentId>();
+  const seats = new Map<string, RoomCardSeat>();
+  for (const card of input.rooms) {
+    for (const seat of roomCardSeats(card)) {
+      seats.set(seat.key, seat);
+      if (seat.thread === null && seat.tone === "attention") ids.add(seat.environmentId);
+    }
+  }
+  for (const thread of input.threads) {
+    if (
+      ids.has(thread.environmentId) ||
+      thread.archivedAt !== null ||
+      !enabled.has(thread.environmentId)
+    )
+      continue;
+    const seat = seats.get(`${thread.environmentId}:${thread.id}`);
+    if (!seat && !isListedThreadLineage(thread.lineage)) continue;
+    if (seat?.thread ? seatNeedsUser(seat, input.now) : threadNeedsUser(thread, input.now)) {
+      ids.add(thread.environmentId);
+    }
+  }
+  return ids;
+}
+
+export function homeStanding(
+  environments: ReadonlyArray<HomeEnvironment>,
+  environmentId: EnvironmentId | null,
+  attention: ReadonlySet<EnvironmentId>,
+): Pick<HomeOverview, "standing" | "restStanding" | "unreachableEnvironmentIds"> {
+  const waiting = environmentId === null ? attention.size > 0 : attention.has(environmentId);
+  const scoped = environments.filter(
+    (item) => environmentId === null || environmentId === item.environmentId,
+  );
+  const unreachableEnvironmentIds = scoped
+    .filter((item) => item.link === "offline")
+    .map((item) => item.environmentId);
+
+  const restStanding =
+    unreachableEnvironmentIds.length > 0
+      ? "unreachable"
+      : scoped.some((item) => item.link === "syncing")
+        ? "syncing"
+        : "clear";
+
+  return { standing: waiting ? "waiting" : restStanding, restStanding, unreachableEnvironmentIds };
+}
+
 /**
  * What the user should know at a glance: who waits on them, what runs, what finished unseen.
  * Every thread lands in one list at most.
@@ -267,21 +321,9 @@ export function projectHomeOverview(input: {
         (a.sinceMs ?? Number.POSITIVE_INFINITY) - (b.sinceMs ?? Number.POSITIVE_INFINITY) ||
         byKey(a, b),
     );
-  const scoped = input.environments.filter((item) => inScope(item.environmentId));
-  const unreachableEnvironmentIds = scoped
-    .filter((item) => item.link === "offline")
-    .map((item) => item.environmentId);
-
-  const restStanding =
-    unreachableEnvironmentIds.length > 0
-      ? "unreachable"
-      : scoped.some((item) => item.link === "syncing")
-        ? "syncing"
-        : "clear";
-
+  const attentionEnvironmentIds = new Set(allWaiting.map((entry) => entry.environmentId));
   return {
-    standing: waiting.length > 0 ? "waiting" : restStanding,
-    restStanding,
+    ...homeStanding(input.environments, input.environmentId, attentionEnvironmentIds),
     waiting,
     running: running
       .filter((entry) => {
@@ -295,8 +337,7 @@ export function projectHomeOverview(input: {
       })
       .sort((a, b) => newestFirst(a.startedMs, b.startedMs) || byKey(a, b)),
     finished: finished.sort((a, b) => newestFirst(a.finishedMs, b.finishedMs) || byKey(a, b)),
-    unreachableEnvironmentIds,
-    attentionEnvironmentIds: new Set(allWaiting.map((entry) => entry.environmentId)),
+    attentionEnvironmentIds,
   };
 }
 

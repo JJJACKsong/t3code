@@ -1,8 +1,10 @@
 import { useGT } from "gt-react-native";
 import type { ReactNode, RefObject } from "react";
 import { View, type TextInputInstance } from "react-native";
+import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useEntering } from "../../../components/phone/motion";
 import { SearchField } from "../../../components/ui/SearchField";
 import { WorkspaceConnectionTitle } from "../WorkspaceConnectionTitle";
 import { PhoneText } from "../../../components/phone/PhoneText";
@@ -49,6 +51,7 @@ export function PhoneHeader(props: {
   const insets = useSafeAreaInsets();
   const { search } = props;
   const searching = search?.open === true;
+  const searchEntering = useEntering();
   const title = (
     <PhoneText
       size={29}
@@ -93,15 +96,17 @@ export function PhoneHeader(props: {
         />
       ) : null}
       {searching ? (
-        <SearchField
-          inputRef={search.inputRef}
-          accessibilityLabel={search.label}
-          clearAccessibilityLabel={gt`Clear search`}
-          placeholder={gt({ context: "search field placeholder" })`Search`}
-          value={search.query}
-          onChangeText={search.onChange}
-          onSubmit={search.onSubmit}
-        />
+        <Animated.View entering={searchEntering} style={{ flex: 1, minWidth: 0 }}>
+          <SearchField
+            inputRef={search.inputRef}
+            accessibilityLabel={search.label}
+            clearAccessibilityLabel={gt`Clear search`}
+            placeholder={gt({ context: "search field placeholder" })`Search`}
+            value={search.query}
+            onChangeText={search.onChange}
+            onSubmit={search.onSubmit}
+          />
+        </Animated.View>
       ) : search ? (
         <WorkspaceConnectionTitle
           grow

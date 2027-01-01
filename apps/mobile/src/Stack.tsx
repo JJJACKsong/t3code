@@ -16,7 +16,7 @@ import {
 } from "@react-navigation/native";
 import { createNativeStackScreen } from "@react-navigation/native-stack";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import {
   Platform,
   Pressable,
@@ -73,7 +73,6 @@ import {
 } from "./features/keyboard/HardwareKeyboardCommandProvider";
 import { ReviewCommentComposerSheet } from "./features/review/ReviewCommentComposerSheet";
 import { ReviewSheet } from "./features/review/ReviewSheet";
-import { ThreadTerminalRouteScreen } from "./features/terminal/ThreadTerminalRouteScreen";
 import { DevicePreviewRouteScreen } from "./features/devices/DevicePreviewRouteScreen";
 import { BrowserPreviewRouteScreen } from "./features/browser/BrowserPreviewRouteScreen";
 import { LocalPreviewRouteScreen } from "./features/browser/LocalPreviewRouteScreen";
@@ -141,35 +140,10 @@ import {
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
-import {
-  SettingsEnvironmentMaintenanceRouteScreen,
-  SettingsThreadsRouteScreen,
-  SettingsWorktreesRouteScreen,
-  SettingsEnvironmentSourceControlRouteScreen,
-} from "./features/settings/SettingsServerControlsRouteScreen";
-import {
-  SettingsScheduledTasksRouteScreen,
-  SettingsScheduledTaskNewRouteScreen,
-  SettingsScheduledTaskEditRouteScreen,
-} from "./features/settings/SettingsScheduledTasksRouteScreen";
 import { SettingsToolsServerRouteScreen } from "./features/settings/SettingsToolsServerRouteScreen";
 import { SettingsToolsRouteScreen } from "./features/settings/SettingsToolsRouteScreen";
-import {
-  ScheduledTaskModelPickerRouteScreen,
-  ScheduledTaskBranchPickerRouteScreen,
-  ScheduledTaskThreadPickerRouteScreen,
-} from "./features/settings/ScheduledTaskPickerScreens";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
 import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
-import {
-  SettingsVoiceAdvancedRouteScreen,
-  SettingsVoiceRouteScreen,
-} from "./features/settings/SettingsVoiceRouteScreen";
-import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
-import {
-  SettingsOpenSourceLicenseRouteScreen,
-  SettingsOpenSourceLicensesRouteScreen,
-} from "./features/settings/SettingsOpenSourceLicensesRouteScreen";
 import { SettingsProjectGroupingRouteScreen } from "./features/settings/SettingsProjectGroupingRouteScreen";
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { ThreadTokenAnalyticsScreen } from "./features/usage/ThreadTokenAnalyticsScreen";
@@ -196,6 +170,76 @@ import { deriveLayout } from "./lib/layout";
 import { useNativeLayoutMetrics } from "./native/native-layout-metrics";
 import { isPresentedRoute } from "./native/workspace-stack-projection";
 import { workspaceDetailRouter } from "./features/layout/workspace/workspace-detail-selection";
+
+function lazyRoute<Props extends object>(load: () => ComponentType<Props>) {
+  return function DeferredRoute(props: Props) {
+    const Screen = load();
+    return <Screen {...props} />;
+  };
+}
+
+const loadThreadTerminalRouteScreen = () =>
+  require("./features/terminal/ThreadTerminalRouteScreen") as typeof import("./features/terminal/ThreadTerminalRouteScreen");
+const ThreadTerminalRouteScreen = lazyRoute(
+  () => loadThreadTerminalRouteScreen().ThreadTerminalRouteScreen,
+);
+const loadSettingsServerControlsRouteScreen = () =>
+  require("./features/settings/SettingsServerControlsRouteScreen") as typeof import("./features/settings/SettingsServerControlsRouteScreen");
+const SettingsEnvironmentMaintenanceRouteScreen = lazyRoute(
+  () => loadSettingsServerControlsRouteScreen().SettingsEnvironmentMaintenanceRouteScreen,
+);
+const SettingsThreadsRouteScreen = lazyRoute(
+  () => loadSettingsServerControlsRouteScreen().SettingsThreadsRouteScreen,
+);
+const SettingsWorktreesRouteScreen = lazyRoute(
+  () => loadSettingsServerControlsRouteScreen().SettingsWorktreesRouteScreen,
+);
+const SettingsEnvironmentSourceControlRouteScreen = lazyRoute(
+  () => loadSettingsServerControlsRouteScreen().SettingsEnvironmentSourceControlRouteScreen,
+);
+const loadSettingsScheduledTasksRouteScreen = () =>
+  require("./features/settings/SettingsScheduledTasksRouteScreen") as typeof import("./features/settings/SettingsScheduledTasksRouteScreen");
+const SettingsScheduledTasksRouteScreen = lazyRoute(
+  () => loadSettingsScheduledTasksRouteScreen().SettingsScheduledTasksRouteScreen,
+);
+const SettingsScheduledTaskNewRouteScreen = lazyRoute(
+  () => loadSettingsScheduledTasksRouteScreen().SettingsScheduledTaskNewRouteScreen,
+);
+const SettingsScheduledTaskEditRouteScreen = lazyRoute(
+  () => loadSettingsScheduledTasksRouteScreen().SettingsScheduledTaskEditRouteScreen,
+);
+const loadScheduledTaskPickerScreens = () =>
+  require("./features/settings/ScheduledTaskPickerScreens") as typeof import("./features/settings/ScheduledTaskPickerScreens");
+const ScheduledTaskModelPickerRouteScreen = lazyRoute(
+  () => loadScheduledTaskPickerScreens().ScheduledTaskModelPickerRouteScreen,
+);
+const ScheduledTaskBranchPickerRouteScreen = lazyRoute(
+  () => loadScheduledTaskPickerScreens().ScheduledTaskBranchPickerRouteScreen,
+);
+const ScheduledTaskThreadPickerRouteScreen = lazyRoute(
+  () => loadScheduledTaskPickerScreens().ScheduledTaskThreadPickerRouteScreen,
+);
+const loadSettingsVoiceRouteScreen = () =>
+  require("./features/settings/SettingsVoiceRouteScreen") as typeof import("./features/settings/SettingsVoiceRouteScreen");
+const SettingsVoiceAdvancedRouteScreen = lazyRoute(
+  () => loadSettingsVoiceRouteScreen().SettingsVoiceAdvancedRouteScreen,
+);
+const SettingsVoiceRouteScreen = lazyRoute(
+  () => loadSettingsVoiceRouteScreen().SettingsVoiceRouteScreen,
+);
+const loadSettingsVoiceModelsRouteScreen = () =>
+  require("./features/settings/SettingsVoiceModelsRouteScreen") as typeof import("./features/settings/SettingsVoiceModelsRouteScreen");
+const SettingsVoiceModelsRouteScreen = lazyRoute(
+  () => loadSettingsVoiceModelsRouteScreen().SettingsVoiceModelsRouteScreen,
+);
+const loadSettingsOpenSourceLicensesRouteScreen = () =>
+  require("./features/settings/SettingsOpenSourceLicensesRouteScreen") as typeof import("./features/settings/SettingsOpenSourceLicensesRouteScreen");
+const SettingsOpenSourceLicenseRouteScreen = lazyRoute(
+  () => loadSettingsOpenSourceLicensesRouteScreen().SettingsOpenSourceLicenseRouteScreen,
+);
+const SettingsOpenSourceLicensesRouteScreen = lazyRoute(
+  () => loadSettingsOpenSourceLicensesRouteScreen().SettingsOpenSourceLicensesRouteScreen,
+);
 
 const settingsPage = () => pageRoute({ itemStyle: "standard" });
 

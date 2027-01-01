@@ -1,5 +1,10 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- Node cannot load the native parts; which machine a task belongs to is decided for real.
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { RegistryContext } from "@effect/atom-react";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { makeRawThreadShell } from "../../../test-fixtures";
+import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { act, type ReactNode } from "react";
@@ -91,7 +96,10 @@ vi.mock("react-native", async () => {
 });
 vi.mock("react-native-reanimated", () => ({ LayoutAnimationConfig: mocks.slot }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
-vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ canGoBack: () => false }) }));
+vi.mock("@react-navigation/native", () => ({
+  useIsFocused: () => true,
+  useNavigation: () => ({ canGoBack: () => false }),
+}));
 vi.mock("../../settings/settings-navigation", () => ({ openSettings: () => {} }));
 vi.mock("../../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
 vi.mock("../../../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
@@ -101,6 +109,22 @@ vi.mock("../../../components/phone/OfflineBar", () => ({
   TroubleBar: ({ text }: { text: string }) => <p>{text}</p>,
 }));
 vi.mock("../../../components/phone/PhoneChip", () => ({ PhoneChip: mocks.button }));
+vi.mock("../../../components/phone/PhoneIconButton", () => ({
+  PhoneIconButton: (props: {
+    readonly accessibilityLabel?: string;
+    readonly disabled?: boolean;
+    readonly onPress: () => void;
+  }) => (
+    <button
+      type="button"
+      aria-label={props.accessibilityLabel}
+      disabled={props.disabled}
+      onClick={props.onPress}
+    >
+      {props.accessibilityLabel}
+    </button>
+  ),
+}));
 vi.mock("../../../components/phone/PressMorph", () => ({
   PressMorph: (props: {
     accessibilityLabel?: string;
@@ -225,8 +249,21 @@ vi.mock("./useMarkDone", () => ({
     undo: vi.fn(),
   }),
 }));
-vi.mock("./useTaskPlace", () => ({ useTaskPlace: () => () => "" }));
-vi.mock("../../../state/entities", () => ({ useThreadShells: () => [] }));
+const place = vi.hoisted(() => vi.fn(() => () => ""));
+vi.mock("./useTaskPlace", () => ({ useTaskPlace: place }));
+vi.mock("../../../components/phone/PhoneRow", () => ({
+  ProgressWave: ({ progressKey }: { progressKey: string }) => <span>{progressKey}</span>,
+}));
+vi.mock("../../../state/threads", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  const threadShellsAtom = Atom.make<ReadonlyArray<ReturnType<typeof presentThreadShell>>>([]);
+  return {
+    environmentThreadShells: {
+      threadShellsAtom,
+      threadShellAtom: () => Atom.make((get) => get(threadShellsAtom)[0]),
+    },
+  };
+});
 vi.mock("../../../state/environments", () => ({
   useEnvironments: () => ({
     isReady: true,
@@ -256,6 +293,9 @@ vi.mock("../../../state/taskboard", async () => {
   };
 });
 
+import { PhoneTaskboard } from "./PhoneTaskboard";
+import { ThreadProgress } from "../../home/phone/ThreadProgress";
+import { environmentThreadShells } from "../../../state/threads";
 import type { TaskboardParams } from "../taskboard-mobile";
 import { useBoardVisit } from "../boardVisit";
 import { PhoneTaskboardScreen } from "./PhoneTaskboardScreen";
@@ -827,4 +867,69 @@ it("never deadlocks on rapid double-tap with the real create lock", async () => 
     expect(board.page.querySelector("section")).toBeNull();
     void board;
   }
+});
+
+it("holds the embedded board while covered and follows streaming counts only in the progress row", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const registry = AtomRegistry.make();
+  const mac = EnvironmentId.make("mac");
+  const raw = makeRawThreadShell({
+    status: "running",
+    activeRunId: RunId.make("run"),
+    latestRunId: RunId.make("run"),
+    itemCount: 1,
+  });
+  const thread = presentThreadShell(mac, raw);
+  const shells = environmentThreadShells.threadShellsAtom as Atom.Writable<
+    ReadonlyArray<typeof thread>
+  >;
+  registry.set(shells, [thread]);
+  const page = document.createElement("div");
+  const root = createRoot(page);
+  function Embedded({ visible }: { visible: boolean }) {
+    return (
+      <>
+        <PhoneTaskboard
+          {...useBoardVisit()}
+          visible={visible}
+          environmentId={mac}
+          environments={[{ environmentId: mac, label: "Mac", offline: false }]}
+          attentionEnvironmentIds={new Set()}
+          onEnvironmentChange={vi.fn()}
+          onOpenEnvironments={vi.fn()}
+        />
+        <ThreadProgress thread={thread} visible={visible} />
+      </>
+    );
+  }
+  const render = (visible: boolean) =>
+    act(() =>
+      root.render(
+        <RegistryContext value={registry}>
+          <Embedded visible={visible} />
+        </RegistryContext>,
+      ),
+    );
+  render(true);
+  place.mockClear();
+  act(() => registry.set(shells, [presentThreadShell(mac, { ...raw, itemCount: 2 })]));
+  expect(place).not.toHaveBeenCalled();
+  expect(page.querySelector("span")?.textContent).toBe("2");
+  render(false);
+  place.mockClear();
+  act(() =>
+    registry.set(shells, [presentThreadShell(mac, { ...raw, itemCount: 3, title: "Changed" })]),
+  );
+  expect(place).not.toHaveBeenCalled();
+  expect(page.querySelector("span")?.textContent).toBe("2");
+  render(true);
+  expect(place).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.anything(),
+    new Map([[thread.id, expect.objectContaining({ title: "Changed" })]]),
+  );
+  expect(page.querySelector("span")?.textContent).toBe("3");
+  act(() => root.unmount());
+  registry.dispose();
+  vi.unstubAllGlobals();
 });

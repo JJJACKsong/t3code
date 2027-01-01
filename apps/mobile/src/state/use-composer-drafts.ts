@@ -52,6 +52,7 @@ import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import * as Equal from "effect/Equal";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Option from "effect/Option";
 import { lazyScopedThreadKeySet, parseScopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -453,10 +454,10 @@ export function setComposerDraftContext(
   draftKey: string,
   context: OrchestrationMessageContext | undefined,
 ): void {
-  updateComposerDrafts((current) => ({
-    ...current,
-    [draftKey]: { ...normalizeDraft(current[draftKey]), context },
-  }));
+  updateComposerDrafts((current) => {
+    if (Equal.equals(current[draftKey]?.context, context)) return current;
+    return { ...current, [draftKey]: { ...normalizeDraft(current[draftKey]), context } };
+  });
 }
 
 export function insertComposerDraftContext(

@@ -162,8 +162,9 @@ export function startOpeningEnvironmentThread(environmentId: EnvironmentId, thre
 /** Saves each listed thread's latest page as it stops working, whatever screen shows. */
 export const installIdleThreadPages = () =>
   startIdleThreadPageSaver({
+    catalogValueAtom: environmentCatalog.catalogValueAtom,
     registry: appAtomRegistry,
-    threadsAtom: environmentThreadShells.liveNavigationThreadShellsAtom,
+    threadsAtom: environmentThreadShells.navigationThreadShellsAtom,
     save: ({ environmentId, threadId }) =>
       void runAtomCommand(
         appAtomRegistry,

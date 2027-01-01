@@ -504,7 +504,11 @@ export type ViewedImageRenderer = (
 
 export type RenderReasoning = (
   text: string,
-  options?: { readonly sourceId?: MessageId; readonly copyThought?: boolean },
+  options: {
+    readonly streaming: boolean;
+    readonly sourceId?: MessageId;
+    readonly copyThought?: boolean;
+  },
 ) => ReactNode;
 
 interface ThreadWorkLogProps {
@@ -577,7 +581,10 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
         planId={plan.planId}
         markdown={plan.markdown}
         renderMarkdown={(text) =>
-          props.renderReasoning(text, { sourceId: MessageId.make(plan.id) })
+          props.renderReasoning(text, {
+            sourceId: MessageId.make(plan.id),
+            streaming: plan.streaming,
+          })
         }
       />
     );
@@ -628,8 +635,9 @@ function ThreadReasoningGroupEntry(props: {
   const gt = useGT();
   const reasoning =
     props.row.projectedItem.item.type === "reasoning" ? props.row.projectedItem.item : null;
+  const streaming = props.row.lifecycleStatus === "inProgress" && reasoning?.streaming === true;
   const liveReasoningText = useAtomValue(
-    props.row.lifecycleStatus === "inProgress" && reasoning?.streaming && props.detailRef != null
+    streaming && props.detailRef != null
       ? environmentThreadDetails.reasoningTextAtom(props.detailRef, reasoning.id)
       : NO_STREAMING_TEXT,
   );
@@ -654,7 +662,7 @@ function ThreadReasoningGroupEntry(props: {
           : gt`Loading output…`;
   return (
     <View>
-      {text ? props.renderReasoning(text, { copyThought: status === null }) : null}
+      {text ? props.renderReasoning(text, { streaming, copyThought: status === null }) : null}
       {status ? (
         <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
           {status}
@@ -1127,8 +1135,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       : null,
   );
   const reasoning = row.projectedItem.item.type === "reasoning" ? row.projectedItem.item : null;
+  const streaming = row.lifecycleStatus === "inProgress" && reasoning?.streaming === true;
   const liveReasoningText = useAtomValue(
-    row.lifecycleStatus === "inProgress" && reasoning?.streaming && props.detailRef != null
+    streaming && props.detailRef != null
       ? environmentThreadDetails.reasoningTextAtom(props.detailRef, reasoning.id)
       : NO_STREAMING_TEXT,
   );
@@ -1618,7 +1627,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           >
             {reasoningText !== null ? (
               <>
-                {reasoningText ? props.renderReasoning(reasoningText) : null}
+                {reasoningText ? props.renderReasoning(reasoningText, { streaming }) : null}
                 {reasoningStatus ? (
                   <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
                     {reasoningStatus}

@@ -10,8 +10,9 @@ import Animated, {
 import { useReduceMotionEnabled } from "../../../lib/appState";
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 
-const TAB_TRANSITION_MS = 220;
-const TAB_SETTLE_MS = 240;
+const TAB_TRANSITION_MS = 240;
+const TAB_SETTLE_MS = 260;
+const TAB_EASING = Easing.bezier(0.05, 0.7, 0.1, 1);
 
 /**
  * A tab mounts on first visit, then stays a live native view under the shown one, like iOS's
@@ -41,7 +42,14 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     readonly outgoing: Tab | null;
     readonly direction: 1 | -1;
     readonly token: number;
-  }>(() => ({ selected: props.selected, outgoing: null, direction: 1, token: 0 }));
+    readonly interrupted: boolean;
+  }>(() => ({
+    selected: props.selected,
+    outgoing: null,
+    direction: 1,
+    token: 0,
+    interrupted: false,
+  }));
 
   if (transition.selected !== props.selected) {
     const previous = transition.selected;
@@ -53,6 +61,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
       selected: props.selected,
       outgoing: shouldAnimate ? previous : null,
       direction,
+      interrupted: transition.outgoing !== null && transition.outgoing !== props.selected,
       token: transition.token + 1,
     });
   } else if (!shouldAnimate && transition.outgoing !== null) {
@@ -89,6 +98,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
             animate={shouldAnimate}
             direction={transition.direction}
             width={paneWidth}
+            resetOutgoing={transition.interrupted && tab === transition.outgoing}
             transitionToken={transition.token}
             backgroundColor={props.backgroundColor}
             renderTab={props.renderTab}
@@ -108,6 +118,7 @@ function WorkspaceTabPane<Tab extends string>(props: {
   readonly animate: boolean;
   readonly direction: 1 | -1;
   readonly width: number;
+  readonly resetOutgoing: boolean;
   readonly transitionToken: number;
   readonly backgroundColor: string | undefined;
   readonly renderTab: (tab: Tab) => ReactNode;
@@ -154,16 +165,17 @@ function WorkspaceTabPane<Tab extends string>(props: {
       offset.set(
         withTiming(0, {
           duration: TAB_TRANSITION_MS,
-          easing: Easing.out(Easing.cubic),
+          easing: TAB_EASING,
         }),
       );
       return;
     }
+    if (props.resetOutgoing) offset.set(0);
     shown.set(1);
     offset.set(
       withTiming(-props.direction * props.width, {
         duration: TAB_TRANSITION_MS,
-        easing: Easing.out(Easing.cubic),
+        easing: TAB_EASING,
       }),
     );
   }, [
@@ -172,6 +184,7 @@ function WorkspaceTabPane<Tab extends string>(props: {
     props.animate,
     props.direction,
     props.outgoing,
+    props.resetOutgoing,
     props.transitionToken,
     props.width,
     shown,

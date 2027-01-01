@@ -1,3 +1,4 @@
+import * as inlineTokens from "@t3tools/shared/composerInlineTokens";
 import { RegistryContext } from "@effect/atom-react";
 import {
   act,
@@ -158,6 +159,7 @@ import {
   useComposerDraft,
 } from "../state/use-composer-drafts";
 import { ComposerEditor } from "./ComposerEditor";
+import { ComposerEditor as NativeEditor } from "../native/T3ComposerEditor.ios";
 import type { ComposerEditorHandle } from "../native/T3ComposerEditor.types";
 
 const DRAFT_KEY = "environment:thread";
@@ -179,6 +181,25 @@ function ThreadComposer({
     />
   );
 }
+
+it("skips chip scans for plain room text and resumes parsing on returning to rich text", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  using scan = vi.spyOn(inlineTokens, "collectComposerInlineTokens");
+  using math = vi.spyOn(inlineTokens, "composerMathRanges");
+  const root = createRoot(document.createElement("div"));
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  const render = (value: string, plainText: boolean) =>
+    act(() =>
+      root.render(<NativeEditor plainText={plainText} value={value} onChangeText={vi.fn()} />),
+    );
+  render("@file ", true);
+  render("@file $x$ ", true);
+  expect(scan).not.toHaveBeenCalled();
+  render("@file $x$ ", false);
+  expect(scan).toHaveBeenCalledOnce();
+  expect(math).not.toHaveBeenCalled();
+});
 
 it("keeps a sent draft cleared when an autocorrection lands in the same batch as the send", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

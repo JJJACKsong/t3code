@@ -1,9 +1,6 @@
 import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  androidWorkspaceTabNavigationState,
-  type AndroidWorkspaceNavigationTab,
-} from "../features/layout/workspace/android-workspace-tabs";
+import { androidWorkspaceTabNavigationState } from "../features/layout/workspace/android-workspace-tabs";
 import {
   androidWorkspaceDestinationAnimation,
   linkedThreadStep,
@@ -164,15 +161,18 @@ describe("Android workspace navigation", () => {
 
 describe("Android Settings tab", () => {
   type State = ReturnType<typeof router.getInitialState>;
-  type Tab = AndroidWorkspaceNavigationTab;
-  const openTab = (state: State, tab: Tab, columns = false) =>
-    apply(state, CommonActions.reset(androidWorkspaceTabNavigationState(state, tab, columns)));
+  const openTab = (state: State, tab: Parameters<typeof androidWorkspaceTabNavigationState>[1]) =>
+    apply(state, CommonActions.reset(androidWorkspaceTabNavigationState(state, tab)));
 
   it("opens over Home alone, dropping chat and PR history, and Back returns to Home", () => {
     const previous = legacyHistory();
     const settings = openTab(previous, "settings");
     expect(names(settings)).toEqual(["Home", "Settings"]);
     expect(settings.routes[0]?.key).toBe(previous.routes[0]?.key);
+    const chats = openTab(settings, { tab: "threads", phone: "chats" });
+    expect(chats.routes).toEqual([
+      { ...previous.routes[0], params: { workspaceSelection: { tab: "threads", phone: "chats" } } },
+    ]);
     const back = apply(settings, StackActions.pop());
     expect(names(back)).toEqual(["Home"]);
     expect(back.routes[0]?.key).toBe(previous.routes[0]?.key);

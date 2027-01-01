@@ -12,7 +12,10 @@ import { useMessages } from "gt-react-native";
 import { useMemo, useState } from "react";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
-import { useServerConfigs } from "../../state/entities";
+import { environmentServerConfigsAtom } from "../../state/server";
+import * as Atom from "effect/reactivity/Atom";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import {
   NO_ROOM_SUMMARIES_ATOM,
@@ -44,12 +47,35 @@ import {
 import { useAtomValueWhileVisible } from "./home-route-visibility";
 import type { HomeListSource } from "./useHomeListSource";
 
+type ScratchConfigs = ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>;
+const scratchConfigsAtom = Atom.make(
+  (get): ScratchConfigs =>
+    new Map(
+      [...get(environmentServerConfigsAtom)].map(([id, config]) => [
+        id,
+        config.scratchWorkspaceRoot === undefined
+          ? {}
+          : { scratchWorkspaceRoot: config.scratchWorkspaceRoot },
+      ]),
+    ),
+).pipe(
+  Atom.withEquality<ScratchConfigs>(
+    (a, b) =>
+      a.size === b.size &&
+      [...a].every(
+        ([id, value]) =>
+          b.has(id) && b.get(id)?.scratchWorkspaceRoot === value.scratchWorkspaceRoot,
+      ),
+  ),
+);
+
 /** The threads, rooms and shelves a home list builds its rows from. */
 export function useHomeThreadData(
   props: HomeListSource & {
     readonly selectedThreadKey: string | null;
     /** Rooms stand apart from the other threads. */
     readonly isGroupFirst: boolean;
+    readonly needsWorkspaceFolders: boolean;
     /**
      * Leaves out the rooms whose lead's thread is gone, so their members are listed again, and
      * holds back the threads of machines that have not named their rooms yet.
@@ -181,7 +207,7 @@ export function useHomeThreadData(
     collapsedProjectFolderKeys,
     toggledGroupKeys,
   } = shelf;
-  const serverConfigs = useServerConfigs();
+  const serverConfigs = useAtomValueWhileVisible(scratchConfigsAtom, props.visible);
   const projectFoldersEnabled = props.allowsProjectFolders && boringSidebarEnabled;
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(props.threads);
@@ -199,7 +225,7 @@ export function useHomeThreadData(
     collapsedKeys: collapsedProjectFolderKeys,
     selectedThreadKey,
   });
-  const now = useThreadListNow(props.threads);
+  const now = useThreadListNow(props.threads, props.visible);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
     settlementEnvironmentIds,
@@ -290,7 +316,7 @@ export function useHomeThreadData(
   );
   const workspaceFolders = useMemo(
     () =>
-      isGroupFirst
+      props.needsWorkspaceFolders
         ? buildHomeWorkspaceFolders({
             cards: roomCards,
             standaloneThreads,
@@ -310,7 +336,7 @@ export function useHomeThreadData(
           })
         : [],
     [
-      isGroupFirst,
+      props.needsWorkspaceFolders,
       roomCards,
       standaloneThreads,
       props.projects,

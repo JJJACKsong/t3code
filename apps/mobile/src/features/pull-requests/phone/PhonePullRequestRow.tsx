@@ -97,6 +97,7 @@ function RowBody(
       overline={props.place}
       overlineEnd={number}
       title={item.title}
+      titleLines={2}
       detail={detail}
       detailLines={2}
       first={props.first}

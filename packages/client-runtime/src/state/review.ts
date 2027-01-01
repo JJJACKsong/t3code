@@ -192,6 +192,7 @@ const fileStat = (source: ReviewDiffPreviewSource | undefined, file: ReviewFile)
 export function createReviewEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
   options: {
+    readonly diffIdleTtlMs?: number;
     readonly onDiffPreviewAnswer?: QueryAnswerHandler<
       ReviewDiffPreviewInput,
       ReviewDiffPreviewResult
@@ -321,6 +322,7 @@ export function createReviewEnvironmentAtoms<R, E>(
       }
       return yield* request(WS_METHODS.reviewGetDiffPreview, requestInput);
     }),
+    ...(options.diffIdleTtlMs === undefined ? {} : { idleTtlMs: options.diffIdleTtlMs }),
     ...(options.onDiffPreviewAnswer === undefined ? {} : { onAnswer: options.onDiffPreviewAnswer }),
   });
   const requestPatch = Effect.fnUntraced(function* (

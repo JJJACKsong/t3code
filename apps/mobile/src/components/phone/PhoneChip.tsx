@@ -9,6 +9,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { useReduceMotionEnabled } from "../../lib/appState";
 import { SymbolView, type AppSymbolName } from "../ui/AppSymbol";
 import { PhoneText } from "./PhoneText";
 import { FAST_SPRING, tapHaptic, usePhoneColors } from "./phoneTheme";
@@ -32,6 +33,7 @@ export function PhoneChip(props: {
   readonly onPress?: (() => void) | undefined;
 }) {
   const colors = usePhoneColors();
+  const reduceMotion = useReduceMotionEnabled();
   const { onPress } = props;
   const selected = props.selected === true;
   const shape = useSharedValue(selected ? 1 : 0);
@@ -41,11 +43,16 @@ export function PhoneChip(props: {
   useEffect(() => {
     if (aimedAt.current === selected) return;
     aimedAt.current = selected;
+    if (reduceMotion) {
+      shape.set(selected ? 1 : 0);
+      scale.set(1);
+      return;
+    }
     shape.set(withSpring(selected ? 1 : 0, FAST_SPRING));
     if (selected) {
       scale.set(withSequence(withTiming(0.88, { duration: 0 }), withSpring(1, FAST_SPRING)));
     }
-  }, [scale, selected, shape]);
+  }, [reduceMotion, scale, selected, shape]);
   const morph = useAnimatedStyle(() => ({
     borderRadius: interpolate(shape.get(), [0, 1], [18, 12]),
     transform: [{ scale: scale.get() }],

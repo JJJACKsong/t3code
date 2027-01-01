@@ -13,9 +13,14 @@ function androidWorkspaceBackTarget(state: NavigationState) {
 }
 
 /** The root stack with only the workspace list. */
-export function androidWorkspaceNavigationState(state: NavigationState) {
-  const home = state.routes.find((route) => route.name === "Home") ?? { name: "Home" };
-  return { ...state, index: 0, routes: [home] };
+export function androidWorkspaceNavigationState(state: NavigationState, homeParams?: object) {
+  const existing = state.routes.find((route) => route.name === "Home");
+  const home = existing ?? { name: "Home" };
+  return {
+    ...state,
+    index: 0,
+    routes: [homeParams ? { ...home, params: { ...existing?.params, ...homeParams } } : home],
+  };
 }
 
 export function resetAndroidWorkspace(navigation: RootStackNavigation) {

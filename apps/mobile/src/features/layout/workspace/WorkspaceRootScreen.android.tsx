@@ -5,7 +5,8 @@ import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
 import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
-import { useMemo, type ReactNode } from "react";
+import { RegistryContext } from "@effect/atom-react";
+import { use, useMemo, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -16,6 +17,7 @@ import { ScreenContent } from "../../../components/ui/ScreenContent";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { HomeRouteScreen } from "../../home/HomeRouteScreen";
 import { PhoneHome } from "../../home/phone/PhoneHome";
+import { startPhoneHomeNewTask } from "../../home/phone/phoneHomeNavigation";
 import { PullRequestsScreen } from "../../pull-requests/PullRequestsScreen";
 import { ListSearchToolbar } from "./ListSearchToolbar.android";
 import { IssuesScreen } from "../../issues/IssuesScreen";
@@ -34,6 +36,7 @@ import { WorkspaceAppBarScope } from "../../../components/ui/WorkspaceAppBar.and
 import { usePaneRole } from "../../../components/ui/Pane";
 import { AndroidWorkspaceSidebar } from "./AndroidWorkspaceSidebar.android";
 import { workspaceUsesColumns, type WorkspaceTab } from "./workspace-tabs-state";
+import { usePendingWorkspaceSelection } from "./useAndroidWorkspaceTabSelection";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useHardwareBack } from "../../../lib/backHandler";
 
@@ -44,12 +47,16 @@ export function WorkspaceRootScreen() {
 }
 
 function WorkspaceRoot() {
+  usePendingWorkspaceSelection();
   const gt = useGT();
+  const registry = use(RegistryContext);
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const { layout, startNewTask, workspacePageWidth } = useAdaptiveWorkspaceLayout();
   const phone = usePhoneScreen();
-  // A phone's Home brings its own bars, and its other tabs open from there without any.
-  const sharesBars = !layout.usesSplitView && !phone;
+  const compactPhone = phone && !layout.usesSplitView;
+  // Android phones share the docked bottom bar and standalone FAB across top-level tabs.
+  const sharesBars = !layout.usesSplitView;
+  const useFloatingBar = sharesBars && !compactPhone && floatingTabsEnabled;
   const paneBackgroundColor = StyleSheet.flatten(
     useResolveClassNames(layout.usesSplitView ? "bg-screen" : "bg-header"),
   )?.backgroundColor;
@@ -62,24 +69,24 @@ function WorkspaceRoot() {
   const insets = useSafeAreaInsets();
   const { fabClearance, fabSize } = useAndroidControlSizing();
   const paneInsets = useMemo(
-    () => (sharesBars && !floatingTabsEnabled ? { ...insets, bottom: 0 } : insets),
-    [sharesBars, floatingTabsEnabled, insets],
+    () => (sharesBars && !useFloatingBar ? { ...insets, bottom: 0 } : insets),
+    [sharesBars, useFloatingBar, insets],
   );
   // Keep context references stable across tab switches so hidden panes do not re-render.
   const paneContext = useMemo(() => {
     const bottomClearance = layout.usesSplitView
       ? controls.bottomClearance
-      : phone
-        ? insets.bottom + 16
-        : floatingTabsEnabled
-          ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
+      : useFloatingBar
+        ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
+        : compactPhone
+          ? fabSize + 32
           : fabClearance + 16;
     return { ...controls, bottomClearance };
   }, [
     controls,
     layout.usesSplitView,
-    phone,
-    floatingTabsEnabled,
+    useFloatingBar,
+    compactPhone,
     insets.bottom,
     fabClearance,
     fabSize,
@@ -97,7 +104,7 @@ function WorkspaceRoot() {
 
   const renderPane = (tab: WorkspaceTab) =>
     tab === "threads" ? (
-      phone && !layout.usesSplitView ? (
+      compactPhone ? (
         <PhoneHome />
       ) : (
         <HomeRouteScreen />
@@ -150,12 +157,13 @@ function WorkspaceRoot() {
             {layout.usesSplitView ? <View className="flex-1 bg-screen" /> : <WorkspaceNoTabs />}
           </SafeAreaInsetsContext>
         ) : (
-          <WorkspaceAppBarScope enabled={sharesBars}>
+          // Android phones keep each pane's own AppBar so PR/Issue retain Back and subtitle.
+          <WorkspaceAppBarScope enabled={sharesBars && !compactPhone}>
             <SafeAreaInsetsContext value={paneInsets}>
               <WorkspaceTabPanes
                 tabs={TABS}
                 selected={tab}
-                animate={phone && !layout.usesSplitView}
+                animate={compactPhone}
                 backgroundColor={
                   typeof paneBackgroundColor === "string" ? paneBackgroundColor : undefined
                 }
@@ -164,7 +172,13 @@ function WorkspaceRoot() {
                     <AndroidHomeFabLayout
                       disabled={!sharesBars}
                       reserveSafeAreaBottom={!workspaceUsesColumns(tab)}
-                      onStartNewTask={startNewTask}
+                      onStartNewTask={
+                        tab === "threads" && compactPhone
+                          ? () => {
+                              if (!startPhoneHomeNewTask(registry)) startNewTask();
+                            }
+                          : startNewTask
+                      }
                     >
                       {renderPane(tab)}
                     </AndroidHomeFabLayout>
@@ -174,7 +188,7 @@ function WorkspaceRoot() {
             </SafeAreaInsetsContext>
           </WorkspaceAppBarScope>
         )}
-        {!sharesBars ? null : floatingTabsEnabled ? (
+        {!sharesBars ? null : useFloatingBar ? (
           <FloatingWorkspaceTabs fillWidth onNewThread={startNewTask} />
         ) : (
           <AndroidWorkspaceNavigation onNewThread={startNewTask} />

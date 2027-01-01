@@ -207,11 +207,13 @@ const FileRow = memo(function FileRow(props: {
         last={props.last === true}
         leading={<PierreEntryIcon kind="file" path={file.path} size={20} />}
         title={file.path.split("/").at(-1) ?? file.path}
+        titleLines={2}
         detail={
           file.previousPath
             ? gt`Renamed from ${{ path: file.previousPath }}`
             : (props.directory ?? "")
         }
+        detailLines={2}
         accessibilityLabel={label}
         onPress={() => props.onPress(file.path)}
         trailing={trailing}

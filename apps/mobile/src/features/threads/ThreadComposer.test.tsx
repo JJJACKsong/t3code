@@ -34,11 +34,19 @@ vi.mock("react-native-reanimated", () => ({
   default: {
     View: (props: { children?: ReactNode }) => <div>{props.children}</div>,
   },
+  interpolate: (value: number) => value,
+  useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
+  useSharedValue: <T,>(initial: T) => ({ get: () => initial, set: () => {} }),
+  withSpring: <T,>(value: T) => value,
+}));
+vi.mock("../../lib/appState", () => ({
+  useReduceMotionEnabled: () => false,
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({
   SymbolView: () => null,
 }));
 vi.mock("../../components/phone/phoneTheme", () => ({
+  FAST_SPRING: {},
   tapHaptic: vi.fn(),
   usePhoneColors: () => ({
     text: "#000",
@@ -47,10 +55,6 @@ vi.mock("../../components/phone/phoneTheme", () => ({
     surface: "#fff",
   }),
 }));
-vi.mock("../../components/phone/usePressMorph", () => ({
-  usePressMorph: () => ({ onPressIn: () => {}, onPressOut: () => {}, style: {} }),
-}));
-
 import { PhoneComposerAction } from "../../components/phone/PhoneComposerAction";
 import { DOUBLE_TAP_MS } from "./composerSendPresentation";
 import { PhoneComposerStopOrResume, useComposerSubmitGuard } from "./composerPrimaryAction";
