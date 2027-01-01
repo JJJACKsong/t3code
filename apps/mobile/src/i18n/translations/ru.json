@@ -9437,5 +9437,7 @@
   "543b81817af22e4b": ["Pending requests: ", ["count"]],
   "6b9b31420ef2494a": "In-flight tasks",
   "ac21829d8656ed12": "Taskboard is unavailable on one or more linked environments. Group chat continues normally.",
-  "27477683bf7e73c7": "Доставка не подтверждена. Перед повторной отправкой проверьте переписку."
+  "27477683bf7e73c7": "Доставка не подтверждена. Перед повторной отправкой проверьте переписку.",
+  "1ef6bfa30b1fa6c2": [["hours", "plural", { "few": ["Эти ", ["hours"], " часа"], "many": ["Эти ", ["hours"], " часов"], "one": "Этот час", "other": ["Эти ", ["hours"], " часа"] }]],
+  "67a3ce4fde4e03a4": "Эта неделя"
 }

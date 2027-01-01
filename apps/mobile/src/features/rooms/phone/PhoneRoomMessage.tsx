@@ -16,6 +16,7 @@ import { ROW_GAP, tapHaptic, usePhoneColors } from "../../../components/phone/ph
 import { SheetList } from "../../../components/phone/SheetList";
 import { LetterShape } from "../../../components/phone/WorkspaceIcon";
 import { SymbolView } from "../../../components/ui/AppSymbol";
+import { tryOpenWebLink } from "../../../lib/openExternalUrl";
 import { SelectableMarkdownText } from "../../../native/SelectableMarkdownText";
 import { useMarkdownPreviewStyles } from "../../files/FileMarkdownPreview";
 import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
@@ -27,7 +28,76 @@ import {
 } from "../roomArtifact";
 
 const AVATAR = 36;
-const BUBBLE = { paddingHorizontal: 15, paddingVertical: 10 } as const;
+const BUBBLE = { paddingHorizontal: 15, paddingTop: 10, paddingBottom: 6 } as const;
+const LEGACY_SUMMARY_PREFIX = /^(本轮(?:完成|失败|已中断)：)(.+)$/;
+const INLINE_BULLET_AFTER_COLON = /([：:])[ \t]+(?=(?:[-*+][ \t]+|\d+[.)、][ \t]+)\S)/g;
+const INLINE_BULLET_AFTER_STOP = /([。；！？）)】」”])[ \t]+(?=(?:[-*+][ \t]+|\d+[.)、][ \t]+)\S)/g;
+
+/**
+ * Gently restores list structure and paragraph separation for historic single-line turn summaries
+ * without altering the stored record or touching well-formatted multi-line Markdown or code spans.
+ */
+export function formatRoomMessageMarkdown(text: string): string {
+  const filesSplit = /\n改动：/.exec(text);
+  const main = filesSplit ? text.slice(0, filesSplit.index) : text;
+  const filesTail = filesSplit ? text.slice(filesSplit.index + 1) : null;
+  const match = LEGACY_SUMMARY_PREFIX.exec(main);
+  if (!match) return text;
+
+  const prefix = match[1]!;
+  const body = match[2]!;
+  if (body.includes("\n")) {
+    return filesTail ? `${main}\n\n${filesTail}` : text;
+  }
+
+  let out = "";
+  let changed = false;
+  let openTicks = 0;
+  let segmentStart = 0;
+
+  const flushPlain = (end: number) => {
+    const raw = body.slice(segmentStart, end);
+    if (raw.length === 0) return;
+    const formatted = raw
+      .replace(INLINE_BULLET_AFTER_COLON, "$1\n\n")
+      .replace(INLINE_BULLET_AFTER_STOP, "$1\n");
+    if (formatted !== raw) changed = true;
+    out += formatted;
+  };
+
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (ch === "\\" && openTicks === 0) {
+      i += 1;
+      continue;
+    }
+    if (ch === "`") {
+      let j = i;
+      while (j < body.length && body[j] === "`") j += 1;
+      const runLen = j - i;
+      if (openTicks === 0) {
+        flushPlain(i);
+        openTicks = runLen;
+        segmentStart = i;
+      } else if (openTicks === runLen) {
+        out += body.slice(segmentStart, j);
+        openTicks = 0;
+        segmentStart = j;
+      }
+      i = j - 1;
+    }
+  }
+  if (openTicks === 0) {
+    flushPlain(body.length);
+  } else {
+    out += body.slice(segmentStart);
+  }
+
+  const startsList = /^(?:[-*+][ \t]+|\d+[.)、][ \t]+)\S/.test(out);
+  const formattedMain = startsList ? `${prefix}\n${out}` : `${prefix}${out}`;
+  if (!changed && !startsList && !filesTail) return text;
+  return filesTail ? `${formattedMain}\n\n${filesTail}` : formattedMain;
+}
 
 interface PhoneRoomMessageProps {
   readonly cards: readonly RoomLinkCard[] | undefined;
@@ -145,7 +215,7 @@ function Said(
             ...BUBBLE,
             alignSelf: "flex-start",
             maxWidth: "100%",
-            gap: 2,
+            gap: 4,
             borderRadius: 22,
             borderTopLeftRadius: 6,
             backgroundColor: colors.card,
@@ -156,8 +226,9 @@ function Said(
           </PhoneText>
           {text ? (
             <SelectableMarkdownText
-              markdown={text}
+              markdown={formatRoomMessageMarkdown(text)}
               textStyle={styles.nativeTextStyle}
+              onLinkPress={(href) => void tryOpenWebLink(href, "markdown-link")}
               preserveSoftBreaks
             />
           ) : null}
