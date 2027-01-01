@@ -3831,6 +3831,7 @@ export const layer: Layer.Layer<
       if (previous && !previous.pairingId) return yield* settle(previous.runId, null);
       const digest =
         previous?.digest ??
+        wait.requestDigest ??
         requestDigest(
           ["direct", seat.seatId],
           wait.text,
@@ -4002,6 +4003,7 @@ export const layer: Layer.Layer<
               ) as CommandId;
               return {
                 broadcast: !direct,
+                requestDigest: digest,
                 seatId: seat.seatId,
                 threadId: seat.threadId,
                 environmentId: seat.environmentId,
@@ -4141,6 +4143,32 @@ export const layer: Layer.Layer<
           ))
       )
         return yield* mismatch();
+      // Pre-queue broadcasts may have a pairing receipt but no delivery row. A retry
+      // may reconcile it against that pairing, never submit the message a second time.
+      if (existing && !existing.queuedHandles?.length) {
+        const wokenHandles = [...existing.wokenHandles];
+        for (const seat of targetSeats) {
+          if (wokenHandles.includes(seat.handle)) continue;
+          const key = `room_post:${existing.id}:${seat.seatId}`;
+          const receipt = pendingReceipts.get(key);
+          if (!receipt || receipt.digest !== digest) continue;
+          if (receipt.pairingId) {
+            const confirmed = yield* deliverToSeat({
+              seat,
+              text,
+              clientRequestId: key,
+              receipt: { key, digest },
+              mode: "queue",
+              createdBy: "user",
+              creationSource: "web",
+            }).pipe(Effect.orElseSucceed(() => null));
+            if (!confirmed) continue;
+          }
+          wokenHandles.push(seat.handle);
+          if (yield* store.updateEntryWokenHandles({ entryId: existing.id, wokenHandles }))
+            pendingReceipts.delete(key);
+        }
+      }
       const entry = yield* receiveOwner(
         room,
         targetSeats,
@@ -4164,7 +4192,7 @@ export const layer: Layer.Layer<
         ...targetSeats
           .filter(
             (seat) =>
-              entry.queuedHandles?.includes(seat.handle) &&
+              !entry.wokenHandles.includes(seat.handle) &&
               pendingReceipts.get(`room_post:${entry.id}:${seat.seatId}`)?.pairingId,
           )
           .map((seat) => seat.handle),
@@ -5868,14 +5896,6 @@ export const layer: Layer.Layer<
         .map((disp) => disp.runId)
         .filter((id): id is RunId => id !== null);
 
-      const loadRunItems = (runId: RunId) =>
-        threads
-          .getThreadRecords(input.seat.threadId, ["turnItems"], { turnItemRunIds: [runId] })
-          .pipe(
-            Effect.map((r) => r.turnItems),
-            Effect.orElseSucceed(() => []),
-          );
-
       const isFallbackHeldByPendingWork = Effect.fn("RoomService.isFallbackHeldByPendingWork")(
         function* (
           targetRun: OrchestrationV2Run,
@@ -5976,7 +5996,19 @@ export const layer: Layer.Layer<
         if (cachedTargetRunId === run.id && cachedTargetSummary !== null) {
           return { items: cachedTargetItems, summary: cachedTargetSummary };
         }
-        const items = yield* loadRunItems(run.id);
+        // Verify the status and read its output in one snapshot. A rollback can
+        // otherwise leave a summary for a run no longer in the conversation.
+        const snapshot = yield* threads
+          .getThreadRecords(input.seat.threadId, ["runs", "turnItems"], {
+            runIds: [run.id],
+            turnItemRunIds: [run.id],
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (
+          !snapshot?.runs.some((current) => current.id === run.id && current.status === run.status)
+        )
+          return null;
+        const items = snapshot.turnItems.filter((item) => item.runId === run.id);
         const summary = formatTurnCompleteSummary({ status: run.status, turnItems: items });
         cachedTargetRunId = run.id;
         cachedTargetItems = items;
@@ -6009,11 +6041,13 @@ export const layer: Layer.Layer<
         targetRun !== undefined &&
         isTerminalSummaryRunStatus(targetRun.status)
       ) {
-        const { summary } = yield* getItemsAndSummary(
+        const output = yield* getItemsAndSummary(
           targetRun as OrchestrationV2Run & {
             readonly status: "completed" | "failed" | "interrupted";
           },
         );
+        if (!output) return false;
+        const { summary } = output;
         // NEVER advance the authoring seat's cursor here; keep mid-run incoming messages visible.
         const entry = yield* store
           .appendTurnSummaryOnce({
@@ -6045,11 +6079,13 @@ export const layer: Layer.Layer<
           if (dispRun === undefined || !isTerminalSummaryRunStatus(dispRun.status)) {
             continue;
           }
-          const { items: dispItems, summary: dispSummary } = yield* getItemsAndSummary(
+          const output = yield* getItemsAndSummary(
             dispRun as OrchestrationV2Run & {
               readonly status: "completed" | "failed" | "interrupted";
             },
           );
+          if (!output) continue;
+          const { items: dispItems, summary: dispSummary } = output;
           const isHeld = yield* isFallbackHeldByPendingWork(
             dispRun,
             dispItems,

@@ -4,7 +4,15 @@ Register once with `external_task` in the active T3 owner thread. Find the tool
 with `tool_search` if needed. Pass these arguments to record an example job.
 
 ```json
-{"action":"register","source":"voyager","sourceTaskId":"demo-42","title":"Compare two drafts","tool":"Voyager","provider":"Gemini","requestedModel":"Neon"}
+{
+  "action": "register",
+  "source": "voyager",
+  "sourceTaskId": "demo-42",
+  "title": "Compare two drafts",
+  "tool": "Voyager",
+  "provider": "Gemini",
+  "requestedModel": "Neon"
+}
 ```
 
 Give the returned `receiptPath` to a local script on the T3 server machine.

@@ -3228,6 +3228,23 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         expect(confirmed.wokenHandles).toEqual(["remote-b"]);
         expect([...acceptedRemoteIds]).toEqual([`room_post:${timeout.entry.id}:${seatB.seatId}`]);
 
+        // A broadcast accepted on a pre-queue server has only its pairing receipt.
+        const old = { ...lost, clientRequestId: "before-upgrade" };
+        const beforeUpgrade = yield* service.postUserMessage(old);
+        hostA.db
+          .prepare("DELETE FROM project_room_deliveries WHERE entry_id=?")
+          .run(beforeUpgrade.entry.id);
+        hostA.db
+          .prepare("UPDATE project_room_entries SET queued_handles_json='[]' WHERE id=?")
+          .run(beforeUpgrade.entry.id);
+        pairingId = "replacement";
+        expect((yield* service.postUserMessage(old)).unconfirmedHandles).toEqual(["remote-b"]);
+        pairingId = "original";
+        expect((yield* service.postUserMessage(old)).wokenHandles).toEqual(["remote-b"]);
+        expect(
+          peerCalls.filter((c) => c.tool === "t3_thread_send" && c.arguments.message === lost.text),
+        ).toHaveLength(2);
+
         // Legacy callers omit the key and peers need not echo one in the response.
         const legacy = { roomId, text: "legacy", toHandles: ["remote-b"] };
         const legacyFirst = yield* service.postUserMessage(legacy);

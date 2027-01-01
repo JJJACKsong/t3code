@@ -188,23 +188,38 @@ export function TaskboardListRow(props: {
             ) : null}
           </View>
 
-          {task.nextStep.trim() || summary ? (
+          {task.repo.trim() || task.nextStep.trim() || summary ? (
             <View className="flex-row items-center gap-1.5">
-              <Text
-                numberOfLines={1}
-                className={cn(
-                  "min-w-0 shrink text-[12px] leading-[16px]",
-                  summary
-                    ? summary.tone === "danger"
+              {task.repo.trim() ? (
+                <View className="max-w-[110px] shrink-0 rounded bg-subtle px-1.5 py-0.5">
+                  <Text
+                    numberOfLines={1}
+                    className="text-[11px] leading-[14px] font-t3-medium text-foreground-secondary"
+                  >
+                    {task.repo}
+                  </Text>
+                </View>
+              ) : null}
+              {summary ? (
+                <Text
+                  numberOfLines={1}
+                  className={cn(
+                    "min-w-0 shrink text-[12px] leading-[16px]",
+                    summary.tone === "danger"
                       ? "text-danger-foreground"
                       : summary.tone === "warning"
                         ? "text-warning-foreground"
-                        : "text-foreground-muted"
-                    : "text-foreground-muted",
-                )}
-              >
-                {summary ? summary.text : gt`Next: ${{ step: task.nextStep.trim() }}`}
-              </Text>
+                        : "text-foreground-muted",
+                  )}
+                >
+                  {summary.text}
+                </Text>
+              ) : task.nextStep.trim() ? (
+                <Text
+                  numberOfLines={1}
+                  className="min-w-0 shrink text-[12px] leading-[16px] text-foreground-muted"
+                >{gt`Next: ${{ step: task.nextStep.trim() }}`}</Text>
+              ) : null}
             </View>
           ) : null}
         </View>

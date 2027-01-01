@@ -687,6 +687,7 @@ export interface AddSeatRecordInput {
 
 const OwnerDelivery = Schema.Struct({
   broadcast: Schema.optional(Schema.Boolean),
+  requestDigest: Schema.optional(Schema.String),
   cancelled: Schema.optional(Schema.Boolean),
   environmentId: EnvironmentId,
   seatId: RoomSeatId,
