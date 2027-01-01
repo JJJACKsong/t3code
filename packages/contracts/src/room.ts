@@ -12,6 +12,7 @@ import {
   RunId,
   ThreadId,
   TrimmedNonEmptyString,
+  TrimmedString,
 } from "./baseSchemas.ts";
 import {
   ChatAttachment,
@@ -309,6 +310,30 @@ export const ProjectRoomPendingRequestRef = Schema.Struct({
 });
 export type ProjectRoomPendingRequestRef = typeof ProjectRoomPendingRequestRef.Type;
 
+const RoomAttachmentFailure = Schema.optionalKey(
+  Schema.Literals([
+    "paused",
+    "archived",
+    "removed",
+    "changed",
+    "missing",
+    "limit",
+    "offline",
+    "pairing_changed",
+    "pair_again",
+    "links_disabled",
+    "link_settings",
+    "upgrade",
+    "upload",
+    "rejected",
+    "unconfirmed",
+    "thread_archived",
+    "permission",
+    "thread_missing",
+    "accepted",
+  ]),
+);
+
 export const ProjectRoomEntry = Schema.Struct({
   seq: PositiveInt,
   id: RoomEntryId,
@@ -317,6 +342,19 @@ export const ProjectRoomEntry = Schema.Struct({
   fromSeatId: Schema.NullOr(RoomSeatId),
   fromHandle: Schema.String,
   toHandles: Schema.Array(Schema.String),
+  unconfirmedHandles: Schema.optional(Schema.Array(Schema.String)),
+  queuedHandles: Schema.optional(Schema.Array(Schema.String)),
+  failures: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        handle: Schema.String,
+        message: Schema.String,
+        names: Schema.optional(Schema.Array(Schema.String)),
+        attachmentFailure: RoomAttachmentFailure,
+      }),
+    ),
+  ),
+  failedHandles: Schema.optional(Schema.Array(Schema.String)),
   wokenHandles: Schema.Array(Schema.String),
   proposedWakeHandles: Schema.Array(Schema.String),
   proposalApprovedAt: Schema.NullOr(IsoDateTime),
@@ -578,7 +616,7 @@ export type ProjectRoomMarkOwnerReadInput = typeof ProjectRoomMarkOwnerReadInput
 export const ProjectRoomPostMessageInput = Schema.Struct({
   clientRequestId: Schema.optional(Schema.String),
   roomId: RoomId,
-  text: TrimmedNonEmptyString.check(Schema.isMaxLength(ROOM_MESSAGE_MAX_CHARS)),
+  text: TrimmedString.check(Schema.isMaxLength(ROOM_MESSAGE_MAX_CHARS)),
   attachments: Schema.optional(Schema.Array(ChatAttachment)),
   toHandles: Schema.optional(Schema.Array(RoomHandle)),
   visibility: Schema.optional(RoomVisibility),
@@ -586,10 +624,22 @@ export const ProjectRoomPostMessageInput = Schema.Struct({
 export type ProjectRoomPostMessageInput = typeof ProjectRoomPostMessageInput.Type;
 
 export const ProjectRoomPostMessageResult = Schema.Struct({
+  failures: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        handle: Schema.String,
+        message: Schema.String,
+        names: Schema.optional(Schema.Array(Schema.String)),
+        attachmentFailure: RoomAttachmentFailure,
+      }),
+    ),
+  ),
   entry: ProjectRoomEntry,
+  unconfirmedHandles: Schema.optional(Schema.Array(Schema.String)),
+  queuedHandles: Schema.optional(Schema.Array(Schema.String)),
+  failedHandles: Schema.optional(Schema.Array(Schema.String)),
   wokenHandles: Schema.Array(Schema.String),
   skippedHandles: Schema.Array(Schema.String),
-  unconfirmedHandles: Schema.optional(Schema.Array(Schema.String)),
   snapshot: ProjectRoomSnapshot,
 });
 export type ProjectRoomPostMessageResult = typeof ProjectRoomPostMessageResult.Type;
@@ -702,6 +752,7 @@ export const ProjectRoomSendSeatResult = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
   handle: RoomHandle,
+  queued: Schema.optional(Schema.Boolean),
   delivered: Schema.Boolean,
   runId: Schema.optional(Schema.NullOr(Schema.String)),
   entry: Schema.optional(ProjectRoomEntry),
@@ -733,29 +784,8 @@ export const ProjectRoomHandoffSeatResult = Schema.Struct({
 export type ProjectRoomHandoffSeatResult = typeof ProjectRoomHandoffSeatResult.Type;
 
 export class ProjectRoomError extends Schema.TaggedError<ProjectRoomError>()("ProjectRoomError", {
-  attachmentFailure: Schema.optionalKey(
-    Schema.Literals([
-      "paused",
-      "archived",
-      "removed",
-      "changed",
-      "missing",
-      "limit",
-      "offline",
-      "pairing_changed",
-      "pair_again",
-      "links_disabled",
-      "link_settings",
-      "upgrade",
-      "upload",
-      "rejected",
-      "unconfirmed",
-      "thread_archived",
-      "permission",
-      "thread_missing",
-      "accepted",
-    ]),
-  ),
+  attachmentFailure: RoomAttachmentFailure,
+  deliveryFailed: Schema.optional(Schema.Boolean),
   requestMismatch: Schema.optional(Schema.Boolean),
   code: Schema.Literals([
     "not_found",

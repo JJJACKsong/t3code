@@ -42,6 +42,7 @@ import {
   buildArtifactAssetResource,
   canMarkRoomRead,
   ROOM_READ_DELAY_MS,
+  roomUnconfirmedMessage,
   roomDayBreaks,
   roomEntryCompositeKey,
   createRoomLinkCardsSelector,
@@ -222,6 +223,7 @@ function TimelineBubble(props: {
   readonly onPreviewImage: (preview: ExpandedImagePreview) => void;
 }) {
   const { item, seat, fallbackEnvironmentId, onOpenThread, onOpenFile, onPreviewImage } = props;
+  const m = useMessages();
   const gt = useGT();
 
   const gallery = useRef(new Map<number, ExpandedImageItem>());
@@ -248,7 +250,12 @@ function TimelineBubble(props: {
   const fileRefs = item.artifactRefs.filter((ref) => missingSeat || !isImageArtifactRef(ref));
   const canInspectProcess = source !== null && !isOwner;
 
-  if (!hasText && item.artifactRefs.length === 0) {
+  if (
+    !hasText &&
+    item.artifactRefs.length === 0 &&
+    !item.failedHandles?.length &&
+    !item.unconfirmedHandles?.length
+  ) {
     return null;
   }
 
@@ -300,6 +307,23 @@ function TimelineBubble(props: {
           {item.toHandles.length > 0 ? (
             <span className="truncate font-mono text-3xs">
               → {item.toHandles.map((h) => `@${h}`).join(" ")}
+            </span>
+          ) : null}
+          {item.queuedHandles?.length ? (
+            <span>
+              {gt`Queued`} · {item.queuedHandles.join(", ")}
+            </span>
+          ) : null}
+          {item.unconfirmedHandles?.length ? (
+            <span>
+              {item.unconfirmedHandles.join(", ")} · {m(roomUnconfirmedMessage)}
+            </span>
+          ) : null}
+          {item.failedHandles?.length ? (
+            <span>
+              {gt`Failed`} ·{" "}
+              {item.failures?.map((f) => f.handle + " · " + f.message).join(" / ") ??
+                item.failedHandles.join(", ")}
             </span>
           ) : null}
           <span className="shrink-0 tabular-nums">

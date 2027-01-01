@@ -53,6 +53,9 @@ import { resolveThreadActivityTimestamp, toSortableTimestamp } from "./state/thr
 import { resolveThreadListRowStatus } from "./state/threadStatus.ts";
 
 export { roomAttachmentLimitExceeded };
+export const roomUnconfirmedMessage = msg(
+  "Delivery is unconfirmed. Check the conversation before sending again.",
+);
 export { isRoomMilestone } from "@t3tools/contracts/room";
 
 export const roomAttachmentLimitMessage = msg(
@@ -665,6 +668,10 @@ export interface RoomTimelineBubbleItem {
   readonly kind: ProjectRoomEntry["kind"];
   readonly fromSeatId: ProjectRoomEntry["fromSeatId"];
   readonly fromHandle: string;
+  readonly unconfirmedHandles?: readonly string[] | undefined;
+  readonly failures?: ProjectRoomEntry["failures"];
+  readonly queuedHandles?: readonly string[] | undefined;
+  readonly failedHandles?: readonly string[] | undefined;
   readonly toHandles: ReadonlyArray<string>;
   readonly artifactRefs: ReadonlyArray<ProjectRoomArtifactRef>;
   readonly sourceThreadId: ThreadId | null;
@@ -880,13 +887,17 @@ export function projectRoomTimeline(
       fromSeatId: entry.fromSeatId,
       fromHandle: entry.fromHandle,
       toHandles: entry.toHandles,
+      unconfirmedHandles: entry.unconfirmedHandles,
+      failures: entry.failures,
+      queuedHandles: entry.queuedHandles,
+      failedHandles: entry.failedHandles,
       artifactRefs: entry.artifactRefs ?? [],
       sourceThreadId: entry.sourceThreadId,
       sourceEnvironmentId: entry.sourceEnvironmentId,
       sourceRunId: entry.sourceRunId,
       visibility: entry.visibility,
       runStatus: entry.runStatus,
-      text: entry.text,
+      text: entry.text || entry.failures?.flatMap((f) => f.names ?? []).join(", ") || "",
       createdAt: entry.createdAt,
       isLong,
       isWorkflow: entry.fromHandle.toLowerCase() === "workflow",
@@ -1365,14 +1376,14 @@ export function retryAfterRoomMismatch(
   error: unknown,
   newId: () => string,
 ) {
-  return isRoomSendMismatch(error) ? { ...attempt, id: `room_send:${newId()}` } : attempt;
+  return requiresNewRoomRequest(error) ? { ...attempt, id: `room_send:${newId()}` } : attempt;
 }
-function isRoomSendMismatch(error: unknown) {
+function requiresNewRoomRequest(error: unknown) {
   return (
     typeof error === "object" &&
     error !== null &&
-    "requestMismatch" in error &&
-    error.requestMismatch === true
+    (("requestMismatch" in error && error.requestMismatch === true) ||
+      ("deliveryFailed" in error && error.deliveryFailed === true))
   );
 }
 

@@ -316,6 +316,7 @@ import {
   beginRoomSend,
   roomAttachmentLimitMessage,
   roomAttachmentLimitExceeded,
+  roomUnconfirmedMessage,
   roomAttachmentFailure,
   roomTransferMessage,
   isRoomSending,
@@ -3375,7 +3376,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           return true;
         }
         const recipientChoice = roomRecipient.beginSend();
-        const onDirectSendSuccess = () => {
+        const onDirectSendSuccess = (queued: boolean, unconfirmed: boolean) => {
           const settled = settleRoomSend(composerDraftTarget, clientRequestId);
           if (
             settled &&
@@ -3389,7 +3390,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           }
           toastManager.add({
             type: "info",
-            title: gt`Sent to @${{ name: targetSeat.name || targetSeat.handle }}`,
+            title: unconfirmed
+              ? m(roomUnconfirmedMessage)
+              : queued
+                ? gt`Queued`
+                : gt`Sent to @${{ name: targetSeat.name || targetSeat.handle }}`,
           });
         };
         const onDirectSendFailure = (failureCause: unknown) => {
@@ -3442,8 +3447,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           },
         })
           .then((result) => {
-            if (result._tag === "Success") onDirectSendSuccess();
-            else onDirectSendFailure(squashAtomCommandFailure(result));
+            if (result._tag === "Success") {
+              const unconfirmed = Boolean(result.value.entry?.unconfirmedHandles?.length);
+              if (result.value.queued || result.value.delivered || unconfirmed)
+                onDirectSendSuccess(Boolean(result.value.queued), unconfirmed);
+              else onDirectSendFailure(gt`Failed`);
+            } else onDirectSendFailure(squashAtomCommandFailure(result));
           }, onDirectSendFailure)
           .finally(() => {
             if (progress !== null) toastManager.close(progress);

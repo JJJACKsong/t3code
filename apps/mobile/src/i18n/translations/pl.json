@@ -9619,5 +9619,6 @@
   "d9b34e4a5b9c8d17": "Not confirmed stopped on remote host",
   "543b81817af22e4b": ["Pending requests: ", ["count"]],
   "6b9b31420ef2494a": "In-flight tasks",
-  "ac21829d8656ed12": "Taskboard is unavailable on one or more linked environments. Group chat continues normally."
+  "ac21829d8656ed12": "Taskboard is unavailable on one or more linked environments. Group chat continues normally.",
+  "27477683bf7e73c7": "Nie potwierdzono dostarczenia. Przed ponownym wysłaniem sprawdź rozmowę."
 }

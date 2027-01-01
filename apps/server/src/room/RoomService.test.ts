@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+import { ProjectRoomPostMessageInput } from "@t3tools/contracts/room";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as HttpClient from "effect/http/HttpClient";
@@ -14,6 +16,8 @@ import { expect, it } from "@effect/vitest";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { CLIENT_GUARDED_RPC_SCOPES } from "@t3tools/contracts/clientRpcPermissions";
 import {
+  CommandId,
+  MessageId,
   EnvironmentId,
   IsoDateTime,
   ProjectId,
@@ -75,6 +79,7 @@ import * as BoardStore from "../taskboard/TaskboardStore.ts";
 import * as BoardService from "../taskboard/TaskboardService.ts";
 import { withRemoteWork } from "../taskboard/TaskboardPeerRelay.ts";
 import { TaskboardService } from "../taskboard/TaskboardService.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import { makeRoomStoreFromDatabase, RoomStore } from "./RoomStore.ts";
 import {
   appendRoomDeltaForProviderTurn,
@@ -213,6 +218,8 @@ it.effect(
             } as never),
             Layer.succeed(ThreadManagement.ThreadManagementService, {
               getThreadRecords: records,
+              getThreadShell: (id: ThreadId) =>
+                records(id).pipe(Effect.map((value) => value.thread)),
               dispatch: (command: { type: string; threadId: ThreadId }) => {
                 expect(command.type).toBe("thread.archive");
                 archives.push(command.threadId);
@@ -1605,9 +1612,12 @@ it.effect(
             },
           });
           yield* Deferred.await(pendingDone);
+          // Recording the completed turn is independent of waking the lead.
           expect(
-            (yield* store.listEntries({ roomId })).some((e) => e.kind === "turn_summary"),
-          ).toBe(false);
+            (yield* store.listEntries({ roomId }))
+              .filter((e) => e.kind === "turn_summary")
+              .map((e) => e.sourceRunId),
+          ).toEqual([runBgId]);
           earlier.status = "completed";
           const unblockSeq = (advisorAfter.joinedEventSequence ?? 0) + 5;
           const unblockDone = yield* Deferred.make<void>();
@@ -1923,10 +1933,7 @@ it.effect(
                   capabilities: {},
                 })
               : Effect.fail(
-                  new ProjectRoomError({
-                    code: "orchestration_error",
-                    message: "remote offline",
-                  }),
+                  new PeerLinkError({ reason: "unreachable", message: "remote offline" }),
                 ),
         } as never);
 
@@ -2281,12 +2288,21 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
       const received: string[] = [];
       let duringUpload: Effect.Effect<void> = Effect.void;
       let failAt = 2;
+      let failOwnerSend = false;
+      const followup = yield* Deferred.make<void>();
+      let uploadStarted = yield* Deferred.make<void>();
+      let resumeUpload = yield* Deferred.make<void>();
+      let slow = false;
       const acceptedUploads = new Set<string>();
       let supportsMode = false;
       const http = HttpClient.HttpClient.of({
         execute: (req: HttpClientRequest.HttpClientRequest) =>
           Effect.gen(function* () {
             if (req.body._tag !== "Stream") throw new Error("expected a streaming POST");
+            if (slow) {
+              yield* Deferred.succeed(uploadStarted, undefined);
+              yield* Deferred.await(resumeUpload);
+            }
             received.push(
               Buffer.concat(yield* Stream.runCollect(Stream.orDie(req.body.stream))).toString(),
             );
@@ -2333,6 +2349,7 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           id: LEAD_A,
           projectId: PROJ_A,
           title: "Lead A",
+          worktreePath: null,
           lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: LEAD_A },
           runtimeMode: "full-access",
           interactionMode: "default",
@@ -2473,6 +2490,11 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
               };
             }
             if (input.tool === "t3_room_peer_seat_state") {
+              if (failRemoteRead)
+                return yield* new ProjectRoomError({
+                  code: "orchestration_error",
+                  message: "unreachable",
+                });
               return {
                 threadId: input.arguments.threadId,
                 activeProviderThreadId: remoteContextUsage?.providerThreadId ?? "pt:b1",
@@ -2524,6 +2546,13 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
               return { runId: "run:attachment", status: "queued" };
             }
             if (input.tool === "t3_thread_send") {
+              if (failOwnerSend)
+                return yield* new ProjectRoomError({
+                  code: "orchestration_error",
+                  message: "result unknown",
+                });
+              if (input.arguments.message === "fifo-second")
+                yield* Deferred.succeed(followup, undefined);
               if (input.arguments.message === "accepted before timeout") {
                 const id = String(input.arguments.clientRequestId);
                 if (!acceptedRemoteIds.has(id)) {
@@ -2599,6 +2628,11 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
                 Effect.succeed(threadRecords.get(id)?.thread ?? null),
               sendToThread: (input: any) =>
                 Effect.gen(function* () {
+                  if (input.text === "restore-failure")
+                    return yield* new ThreadManagement.ThreadManagementWorktreeRestoreError({
+                      threadId: input.threadId,
+                      cause: new Error("restore"),
+                    });
                   if (localSendEnteredDeferred !== null) {
                     yield* Deferred.succeed(localSendEnteredDeferred, undefined);
                   }
@@ -2845,6 +2879,7 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           text: "",
           clientRequestId: "files",
         };
+        threadRecords.set(SHARED_THREAD_ID, { runs: [] });
         const localId = createPendingAttachmentId();
         const source = NodePath.join(attachmentsDir, localId + ".png");
         NodeFS.writeFileSync(source, "image");
@@ -2861,16 +2896,16 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         expect(
           NodeFS.existsSync(source.replace(localId, localId.replace("pending-", "room-"))),
         ).toBe(false);
-        const failure = yield* Effect.flip(service.sendSeat(localSend));
-        expect(failure.attachmentFailure).toBe("accepted");
-        NodeFS.unlinkSync(source);
-        const retainedPath = NodePath.join(attachmentsDir, localReceipts.get("readback") + ".png");
-        expect(NodeFS.readFileSync(retainedPath, "utf8")).toBe("image");
-        const retried = yield* service.sendSeat(localSend);
-        expect(retried.runId).toBe("run:accepted");
-        expect((yield* service.sendSeat(localSend)).entry?.id).toBe(retried.entry?.id);
+        const readback = yield* service.sendSeat(localSend);
+        expect(readback.delivered).toBe(true);
+        expect((yield* service.sendSeat(localSend)).entry?.id).toBe(readback.entry?.id);
         expect(localReceipts.size).toBe(1);
-        expect(sentLocal).toHaveLength(localBefore);
+        expect(
+          NodeFS.readFileSync(
+            NodePath.join(attachmentsDir, localReceipts.get("readback") + ".png"),
+            "utf8",
+          ),
+        ).toBe("image");
         const beforeInvalid = NodeFS.readdirSync(attachmentsDir);
         const invalid = {
           ...direct,
@@ -2879,34 +2914,70 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         };
         expect((yield* Effect.flip(service.sendSeat(invalid))).attachmentFailure).toBe("missing");
         expect(NodeFS.readdirSync(attachmentsDir)).toEqual(beforeInvalid);
-        expect((yield* Effect.flip(service.sendSeat(direct))).message).toContain("upgrade");
+        expect(
+          (yield* Effect.flip(service.sendSeat({ ...direct, clientRequestId: "upgrade" }))).message,
+        ).toContain("upgrade");
+        const receipts = () =>
+          hostA.db
+            .prepare("SELECT dispatched FROM project_room_deliveries WHERE room_id=?")
+            .all(roomId);
+        const links = () =>
+          NodeFS.readdirSync(attachmentsDir).filter(
+            (name) => name.startsWith("room-") && !name.startsWith(localReceipts.get("readback")!),
+          );
+        expect(receipts()).toEqual([]);
+        expect(links()).toEqual([]);
         expect(received).toEqual([]);
         supportsMode = true;
-        expect((yield* Effect.flip(service.sendSeat(direct))).message).toContain("upload");
-        expect(received).toEqual(["image", "file"]);
-        expect(peerCalls.some((c) => c.tool === "t3_thread_send_attachments")).toBe(false);
-        failAt = 0;
-        expect(NodeFS.readdirSync(attachmentsDir)).toEqual(beforeInvalid);
-        expect((yield* Effect.flip(service.sendSeat(direct))).attachmentFailure).toBe(
-          "unconfirmed",
-        );
         expect(
-          NodeFS.readdirSync(attachmentsDir).filter((name) => name.startsWith("room-")),
-        ).toHaveLength(3);
-        for (const name of beforeInvalid.filter((n) => n.startsWith("pending-")))
-          NodeFS.unlinkSync(NodePath.join(attachmentsDir, name));
+          (yield* Effect.flip(service.sendSeat({ ...direct, clientRequestId: "upload" }))).message,
+        ).toContain("upload");
+        expect(received).toEqual(["image", "file"]);
+        expect(
+          (yield* hostA.store.findEntryByClientRequestId(roomId, "upload"))?.failures?.[0],
+        ).toMatchObject({ handle: "remote-b", names: ["image", "file"] });
+        expect(peerCalls.some((c) => c.tool === "t3_thread_send_attachments")).toBe(false);
+        expect(receipts()).toEqual([]);
+        expect(links()).toEqual([]);
+        failAt = 0;
+        expect((yield* service.sendSeat(direct)).queued).toBe(true);
+        expect(receipts()).toEqual([{ dispatched: 1 }]);
+        expect(links()).toHaveLength(2);
+        const restart = () =>
+          Effect.map(Layer.build(Layer.fresh(testLayer)), (ctx) =>
+            Context.get(ctx, RoomService.RoomService),
+          );
+        for (const a of attachments)
+          NodeFS.unlinkSync(
+            NodePath.join(attachmentsDir, a.id + (a.type === "image" ? ".png" : ".bin")),
+          );
+        hostA.db.exec(
+          "CREATE TEMP TRIGGER fail_cleanup BEFORE DELETE ON project_room_deliveries BEGIN SELECT RAISE(ABORT,'lost cleanup'); END",
+        );
+        const interruptedRestart = yield* restart();
+        expect((yield* interruptedRestart.sendSeat(direct)).queued).toBe(true);
+        expect(
+          (yield* hostA.store.findEntryByClientRequestId(roomId, "files"))?.queuedHandles,
+        ).toEqual(["remote-b"]);
+        expect(receipts()).toEqual([{ dispatched: 1 }]);
+        hostA.db.exec("DROP TRIGGER fail_cleanup");
         pairingId = "replacement";
         const changed = yield* Effect.result(service.sendSeat(direct));
         expect(changed._tag === "Failure" && changed.failure.attachmentFailure).toBe(
           "pairing_changed",
         );
-        expect(peerCalls.filter((c) => c.tool === "t3_thread_send_attachments")).toHaveLength(1);
         pairingId = "original";
+        const accepted = yield* restart();
         const [first, second] = yield* Effect.all(
-          [service.sendSeat(direct), service.sendSeat(direct)],
+          [accepted.sendSeat(direct), accepted.sendSeat(direct)],
           { concurrency: 2 },
         );
         expect(first.entry?.id).toBe(second.entry?.id);
+        expect(receipts()).toEqual([]);
+        const committed = yield* restart();
+        expect((yield* committed.sendSeat(direct)).entry?.id).toBe(first.entry?.id);
+        expect(receipts()).toEqual([]);
+        expect(links()).toHaveLength(2);
         expect(first.entry?.artifactRefs?.map((a) => a.label)).toEqual(["image", "file"]);
         const sends = peerCalls.filter((c) => c.tool === "t3_thread_send_attachments");
         expect(sends.map((c) => [c.arguments.mode, c.arguments.clientRequestId])).toEqual([
@@ -2946,6 +3017,75 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
               .attachmentFailure,
           ).toBe(expected);
         }
+        remoteOnline = true;
+        const pendingId = createPendingAttachmentId();
+        const sourcePath = NodePath.join(attachmentsDir, pendingId + ".png");
+        NodeFS.writeFileSync(sourcePath, "image");
+        const localUpload = {
+          ...direct,
+          seatId: leadSeat.seatId,
+          clientRequestId: "persist-image",
+          text: "persist image",
+          attachments: [{ ...attachments[0]!, id: pendingId }],
+        };
+        sharedLocalWriteLockArbitrator.clear();
+        threadRecords.set(SHARED_THREAD_ID, { runs: [] });
+        const restoreFailure = yield* Effect.result(
+          service.sendSeat({ ...localUpload, text: "restore-failure", clientRequestId: "restore" }),
+        );
+        expect(restoreFailure).toMatchObject({
+          _tag: "Failure",
+          failure: { deliveryFailed: true },
+        });
+        expect(receipts()).toEqual([]);
+        expect(links()).toHaveLength(2);
+        threadRecords.delete(SHARED_THREAD_ID);
+        sharedLocalWriteLockArbitrator.acquire({
+          environmentId: ENV_A,
+          workspacePath: "/tmp/repo",
+          roomId,
+          seatId: seatB.seatId,
+          threadId: SHARED_THREAD_ID,
+          runId: null,
+          nowMs: 0,
+        });
+        hostA.db.exec(
+          "CREATE TEMP TRIGGER reject_queue BEFORE INSERT ON project_room_deliveries BEGIN SELECT RAISE(ABORT,'queue failed'); END",
+        );
+        yield* Effect.flip(service.sendSeat(localUpload));
+        hostA.db.exec("DROP TRIGGER reject_queue");
+        expect(links()).toHaveLength(2);
+        expect(yield* hostA.store.findEntryByClientRequestId(roomId, "persist-image")).toBeNull();
+        expect((yield* service.sendSeat(localUpload)).queued).toBe(true);
+        const delayedId = createPendingAttachmentId();
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, delayedId + ".png"), "image");
+        const delayed = {
+          ...localUpload,
+          attachments: [{ ...attachments[0]!, id: delayedId }],
+          text: "restore-failure",
+          clientRequestId: "late-restore",
+        };
+        expect((yield* service.sendSeat(delayed)).queued).toBe(true);
+        expect(links()).toHaveLength(4);
+        NodeFS.unlinkSync(sourcePath);
+        const persisted = (yield* hostA.store.listDeliveries())[0]!;
+        expect(
+          NodeFS.readFileSync(
+            NodePath.join(attachmentsDir, JSON.parse(persisted.payload).attachments[0].id + ".png"),
+            "utf8",
+          ),
+        ).toBe("image");
+        sharedLocalWriteLockArbitrator.clear();
+        threadRecords.set(SHARED_THREAD_ID, { runs: [] });
+        const restored = yield* restart();
+        yield* restored.startObserver();
+        expect((yield* restored.sendSeat(localUpload)).delivered).toBe(true);
+        expect((yield* Effect.flip(restored.sendSeat(delayed))).deliveryFailed).toBe(true);
+        expect(links()).toHaveLength(3);
+        expect(sentLocal.filter((c) => c.text === "persist image")).toHaveLength(1);
+        expect(yield* hostA.store.listDeliveries()).toEqual([]);
+        sharedLocalWriteLockArbitrator.clear();
+        remoteOnline = false;
         expect(
           (yield* Effect.flip(service.sendSeat({ ...direct, clientRequestId: "offline" }))).message,
         ).toContain("offline");
@@ -2978,6 +3118,61 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           });
           expect(local.entry?.artifactRefs?.map((a) => a.label)).toEqual(batch.map((a) => a.name));
         }
+        const broadcast = {
+          roomId,
+          text: "mixed",
+          toHandles: ["remote-b"],
+          clientRequestId: "post-files",
+          attachments,
+        };
+        const failed = yield* service.postUserMessage(broadcast);
+        const historicalDigest = (prefix: string) =>
+          Effect.promise(async () => {
+            const request = JSON.stringify([
+              ["post", "room", "1", "remote-b", seatB.seatId],
+              "mixed",
+              attachments.map((a) => [
+                a.id.replace("pending-", prefix),
+                a.name,
+                a.mimeType,
+                a.sizeBytes,
+                a.type,
+              ]),
+            ]);
+            return Buffer.from(
+              await crypto.subtle.digest("SHA-256", new TextEncoder().encode(request)),
+            ).toString("hex");
+          });
+        const legacyDigest = yield* historicalDigest("pending-");
+        const stored = yield* hostA.store.findEntryByClientRequestId(roomId, "post-files");
+        expect(stored?.requestDigest).toBe(legacyDigest);
+        hostA.db
+          .prepare(
+            "UPDATE project_room_entries SET request_digest=? WHERE client_request_id='post-files'",
+          )
+          .run(legacyDigest);
+        expect(
+          peerCalls.filter((c) => c.tool === "t3_thread_send_attachments").at(-1)?.arguments.mode,
+        ).toBe("queue");
+        expect(failed.queuedHandles).toEqual(["remote-b"]);
+        expect((yield* service.postUserMessage(broadcast)).wokenHandles).toEqual(["remote-b"]);
+        const retainedDigest = yield* historicalDigest("room-");
+        hostA.db
+          .prepare(
+            "UPDATE project_room_entries SET request_digest=? WHERE client_request_id='post-files'",
+          )
+          .run(retainedDigest);
+        expect((yield* service.postUserMessage(broadcast)).entry.id).toBe(failed.entry.id);
+        const decode = Schema.decodeUnknownEffect(ProjectRoomPostMessageInput);
+        const trimmed = yield* service.postUserMessage({
+          roomId,
+          text: "hello",
+          clientRequestId: "trim",
+        });
+        const replayTrim = yield* decode({ roomId, text: "  hello\n", clientRequestId: "trim" });
+        expect(replayTrim.text).toBe("hello");
+        expect((yield* service.postUserMessage(replayTrim)).entry.id).toBe(trimmed.entry.id);
+        expect((yield* decode({ roomId, text: "   ", attachments })).text).toBe("");
         const post = {
           roomId,
           text: "retry",
@@ -2988,6 +3183,7 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         const partial = yield* service.postUserMessage(post);
         expect(partial.skippedHandles).toEqual(["remote-b"]);
         remoteOnline = true;
+        expect(partial.queuedHandles).toEqual(["remote-b"]);
         for (const change of [
           { toHandles: ["lead"] },
           { text: "changed" },
@@ -3023,6 +3219,7 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         failRemoteRead = true;
         expect((yield* service.postUserMessage(lost)).skippedHandles).toEqual(["remote-b"]);
         failRemoteRead = false;
+        expect(timeout.queuedHandles).toEqual(["remote-b"]);
         const confirmed = yield* service.postUserMessage(lost);
         expect(
           peerCalls.filter((c) => c.tool === "t3_thread_send" && c.arguments.message === lost.text),
@@ -3041,8 +3238,22 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
           peerCalls
             .filter((call) => call.arguments.message === "legacy")
             .map((call) => call.arguments.clientRequestId),
-        ).toEqual([undefined, undefined]);
+        ).toEqual([
+          `room_post:${legacyFirst.entry.id}:${seatB.seatId}`,
+          `room_post:${legacySecond.entry.id}:${seatB.seatId}`,
+        ]);
 
+        failOwnerSend = true;
+        const uncertain = { ...lost, clientRequestId: "uncertain", text: "uncertain" };
+        expect((yield* service.postUserMessage(uncertain)).queuedHandles).toEqual(["remote-b"]);
+        hostA.db.exec("UPDATE project_room_deliveries SET first_dispatch_ms=-600001,retry_at=0");
+        failOwnerSend = false;
+        expect((yield* service.postUserMessage(uncertain)).unconfirmedHandles).toEqual([
+          "remote-b",
+        ]);
+        expect(
+          (yield* service.postUserMessage({ ...uncertain, clientRequestId: "next" })).wokenHandles,
+        ).toEqual(["remote-b"]);
         // P1-7: stopRoom passes `stop: true` remotely and reports failure instead of claiming all stopped.
         failRemoteInterrupt = true;
         const stopped = yield* service.stopRoom({ roomId });
@@ -3174,7 +3385,7 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         expect(received).toHaveLength(beforePaused);
         expect(commits()).toBe(beforeStop);
         yield* service.resumeRoom({ roomId });
-        const interrupted = { ...direct, clientRequestId: "stop-resume" };
+        let interrupted = { ...direct, clientRequestId: "archive-resume" };
         duringUpload = service
           .archiveRoom({ roomId, archived: true })
           .pipe(
@@ -3185,12 +3396,15 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         expect((yield* Effect.flip(service.sendSeat(interrupted))).attachmentFailure).toBe(
           "archived",
         );
+        yield* service.archiveRoom({ roomId, archived: false });
+        interrupted = { ...interrupted, clientRequestId: "pause-resume" };
         duringUpload = service
           .pauseRoom({ roomId })
           .pipe(Effect.andThen(service.resumeRoom({ roomId })), Effect.orDie, Effect.asVoid);
         expect((yield* Effect.flip(service.sendSeat(interrupted))).attachmentFailure).toBe(
           "paused",
         );
+        interrupted = { ...interrupted, clientRequestId: "stop-resume" };
         const beforeBytes = received.length;
         duringUpload = service
           .stopRoom({ roomId })
@@ -3204,7 +3418,8 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         expect(received.length - beforeBytes).toBe(1);
         expect(commits()).toBe(beforeStop);
         duringUpload = Effect.void;
-        acceptedUploads.add("stop-resume");
+        interrupted = { ...interrupted, clientRequestId: "resume-send" };
+        acceptedUploads.add("resume-send");
         yield* service.sendSeat(interrupted);
         yield* service.sendSeat(interrupted);
         expect(commits()).toBe(beforeStop + 1);
@@ -3221,29 +3436,92 @@ it.effect("adversarial audit regressions: P1-1..P1-8 & P2-1/P2-2/P2-4", () =>
         expect(expired.entry?.artifactRefs?.[0]?.attachmentId).toBe(
           expiring.replace("pending-", "room-"),
         );
-        duringUpload = hostA.store
-          .removeSeat({ roomId, seatId: seatB.seatId, now: NOW })
-          .pipe(Effect.orDie, Effect.asVoid);
-        const beforeRemoval = peerCalls.filter(
-          (c) => c.tool === "t3_thread_send_attachments",
-        ).length;
-        expect(
-          (yield* Effect.flip(
-            service.sendSeat({
-              ...direct,
-              attachments: attachments.slice(0, 1),
-              clientRequestId: "removed",
-            }),
-          )).message,
-        ).toContain("Seat removed");
-        expect(peerCalls.filter((c) => c.tool === "t3_thread_send_attachments")).toHaveLength(
-          beforeRemoval,
-        );
+        duringUpload = Effect.void;
         expect(
           g2Snap.entries.some(
             (e) => e.kind === "watermark" && e.fromHandle === "lead" && e.text.includes("G2"),
           ),
         ).toBe(false);
+        yield* service.resumeRoom({ roomId });
+        slow = true;
+        acceptedUploads.add("fifo-first");
+        for (const [index, seat] of [seatB, leadSeat].entries()) {
+          const key = index === 0 ? "fifo-first" : "startup-local";
+          yield* hostA.store.appendEntry({
+            roomId,
+            kind: "owner_message",
+            fromHandle: "owner",
+            toHandles: [seat.handle],
+            wokenHandles: [],
+            visibility: "private",
+            text: key,
+            now: NOW,
+            sourceThreadId: seat.threadId,
+            deliveries: [
+              {
+                seatId: seat.seatId,
+                threadId: seat.threadId,
+                environmentId: seat.environmentId,
+                handle: seat.handle,
+                mode: "queue",
+                commandId: CommandId.make(key),
+                messageId: MessageId.make(key + ":msg"),
+                text: key,
+                attachments:
+                  index === 0
+                    ? [{ ...attachments[0]!, id: attachments[0]!.id.replace("pending-", "room-") }]
+                    : [],
+              },
+            ],
+          });
+        }
+        const recovering = yield* restart();
+        yield* recovering.startObserver();
+        yield* Deferred.await(uploadStarted);
+        expect(sentLocal.some((c) => c.text === "startup-local")).toBe(true);
+        expect(
+          (yield* recovering.sendSeat({
+            ...direct,
+            attachments: [],
+            text: "fifo-second",
+            clientRequestId: "fifo-second",
+          })).queued,
+        ).toBe(true);
+        expect(peerCalls.some((c) => c.arguments.message === "fifo-second")).toBe(false);
+        yield* Deferred.succeed(resumeUpload, undefined);
+        yield* Deferred.await(followup);
+        expect(
+          peerCalls
+            .filter((c) => String(c.arguments.message).startsWith("fifo-"))
+            .map((c) => c.arguments.message),
+        ).toEqual(["fifo-first", "fifo-second"]);
+        uploadStarted = yield* Deferred.make<void>();
+        resumeUpload = yield* Deferred.make<void>();
+        const count = peerCalls.filter((c) => c.tool === "t3_thread_send_attachments").length;
+        const inFlight = yield* Effect.forkChild(
+          Effect.result(service.sendSeat({ ...direct, clientRequestId: "removed-upload" })),
+        );
+        yield* Deferred.await(uploadStarted);
+        expect(
+          (yield* service.sendSeat({
+            ...direct,
+            clientRequestId: "behind",
+            attachments: [],
+            text: "later",
+          })).queued,
+        ).toBe(true);
+        expect(
+          (yield* service.sendSeat({ roomId, seatId: leadSeat.seatId, text: "fast" })).delivered,
+        ).toBe(true);
+        yield* service.removeSeat({ roomId, seatId: seatB.seatId });
+        yield* Deferred.succeed(resumeUpload, undefined);
+        expect((yield* Fiber.join(inFlight))._tag).toBe("Failure");
+        expect(peerCalls.filter((c) => c.tool === "t3_thread_send_attachments")).toHaveLength(
+          count,
+        );
+        expect(
+          (yield* hostA.store.findEntryByClientRequestId(roomId, "behind"))?.failedHandles,
+        ).toEqual(["remote-b"]);
       }).pipe(Effect.provide(testLayer), Effect.scoped);
     } finally {
       hostA.db.close();
@@ -3934,6 +4212,7 @@ it.effect(
       const threadRecords = new Map<ThreadId, any>();
       const sentCalls: Array<{
         threadId: ThreadId;
+        mode: string;
         commandId: string;
         messageId: string;
         text: string;
@@ -3970,6 +4249,7 @@ it.effect(
         runtimeRequests: [],
       });
 
+      let unreadable: ThreadId | undefined;
       const testLayer = RoomService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -4004,12 +4284,18 @@ it.effect(
               },
             } as never),
             Layer.succeed(ThreadManagement.ThreadManagementService, {
-              getThreadRecords: (id: ThreadId) => Effect.succeed(threadRecords.get(id) ?? null),
+              getThreadRecords: (id: ThreadId) =>
+                id === unreadable
+                  ? Effect.fail(
+                      new ProjectRoomError({ code: "orchestration_error", message: "read failed" }),
+                    )
+                  : Effect.succeed(threadRecords.get(id) ?? null),
               getThreadShell: (id: ThreadId) =>
                 Effect.succeed(threadRecords.get(id)?.thread ?? null),
               sendToThread: (input: any) => {
                 const runId = RunId.make(`run:adv-${++nextRunNum}`);
                 sentCalls.push({
+                  mode: input.mode,
                   threadId: input.threadId,
                   commandId: String(input.commandId),
                   messageId: String(input.messageId),
@@ -4190,6 +4476,78 @@ it.effect(
               mimeType: "image/png",
             },
           ];
+          const rebuild = () =>
+            Effect.map(Layer.build(Layer.fresh(testLayer)), (ctx) =>
+              Context.get(ctx, RoomService.RoomService),
+            );
+          const local = {
+            ...interrupted,
+            attachments,
+            clientRequestId: "local-files",
+            text: "local files",
+          };
+          db.exec(
+            "CREATE TEMP TRIGGER fail_local BEFORE INSERT ON project_room_entries WHEN NEW.client_request_id='local-files' BEGIN SELECT RAISE(ABORT, 'write failed'); END",
+          );
+          yield* Effect.flip(service.sendSeat(local));
+          db.exec("DROP TRIGGER fail_local");
+          expect(sentCalls.some((c) => c.text === local.text || c.text === interrupted.text)).toBe(
+            false,
+          );
+          yield* service.sendSeat(interrupted);
+          yield* service.sendSeat(local);
+          const restarted = yield* rebuild();
+          const changed = yield* Effect.result(
+            restarted.sendSeat({
+              ...local,
+              attachments: [{ ...attachments[0]!, id: "att_img_2" }],
+            }),
+          );
+          expect(changed).toMatchObject({ _tag: "Failure", failure: { requestMismatch: true } });
+          expect(sentCalls.filter((c) => c.text === local.text).map((c) => c.mode)).toEqual([
+            "queue",
+          ]);
+          const waiting = {
+            ...local,
+            seatId: leadSeat.seatId,
+            clientRequestId: "waiting",
+            text: "waiting",
+          };
+          const textWait = {
+            ...waiting,
+            clientRequestId: "text-wait",
+            text: "text waiting",
+            attachments: [],
+          };
+          expect((yield* restarted.sendSeat(textWait)).queued).toBe(true);
+          expect((yield* restarted.sendSeat(waiting)).queued).toBe(true);
+          expect((yield* restarted.sendSeat(waiting)).queued).toBe(true);
+          expect(yield* store.listDeliveries()).toHaveLength(2);
+          sharedLocalWriteLockArbitrator.clear();
+          unreadable = worker.threadId;
+          const afterRestart = yield* rebuild();
+          yield* Effect.all(
+            [
+              afterRestart.startObserver(),
+              afterRestart.sendSeat(waiting),
+              afterRestart.sendSeat(textWait),
+            ],
+            { concurrency: "unbounded" },
+          );
+          expect(sentCalls.filter((c) => c.text.endsWith("waiting"))).toEqual([]);
+          unreadable = undefined;
+          for (const run of threadRecords.get(worker.threadId)!.runs) run.status = "completed";
+          yield* Effect.all([afterRestart.sendSeat(textWait), afterRestart.sendSeat(waiting)], {
+            concurrency: "unbounded",
+          });
+          expect(sentCalls.filter((c) => c.text.endsWith("waiting")).map((c) => c.text)).toEqual([
+            "text waiting",
+            "waiting",
+          ]);
+          expect(sharedLocalWriteLockArbitrator.listWaiters()).toHaveLength(0);
+          sharedLocalWriteLockArbitrator.clear();
+          yield* afterRestart.sendSeat(local);
+          expect(sentCalls.filter((c) => c.text === local.text)).toHaveLength(1);
           for (const change of [
             { text: "changed" },
             { attachments },
@@ -4221,7 +4579,9 @@ it.effect(
             (yield* Effect.flip(service.postUserMessage({ ...group, attachments: [] }))).code,
           ).toBe("conflict");
 
-          db.exec("ALTER TABLE project_room_entries DROP COLUMN request_digest");
+          db.exec(
+            "DROP TABLE project_room_deliveries; ALTER TABLE project_room_entries DROP COLUMN request_digest; ALTER TABLE project_room_entries DROP COLUMN delivery_failures_json; ALTER TABLE project_room_entries DROP COLUMN queued_handles_json",
+          );
           makeRoomStoreFromDatabase(db);
           makeRoomStoreFromDatabase(db);
           expect((yield* service.sendSeat(interrupted)).entry?.id).toBe(recovered[0].entry?.id);
@@ -4523,6 +4883,10 @@ it.effect(
         pullRequests: [],
       });
 
+      const holding = yield* Deferred.make<void>();
+      const refuse = yield* Deferred.make<void>();
+      let shellUnavailable = false;
+      let receiptAvailable = false;
       const leadThread = ThreadId.make("thread:s1-lead");
       const writerAThread = ThreadId.make("thread:s1-writer-a");
       const writerBThread = ThreadId.make("thread:s1-writer-b");
@@ -4593,6 +4957,19 @@ it.effect(
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(ServerConfig.ServerConfig, { attachmentsDir } as never),
+            Layer.succeed(CommandReceiptStore.CommandReceiptStoreV2, {
+              getByCommandId: (command: string) =>
+                command === "read-back"
+                  ? receiptAvailable
+                    ? Effect.succeedSome({ status: "accepted", threadId: writerAThread })
+                    : Effect.fail(
+                        new ProjectRoomError({
+                          code: "storage_error",
+                          message: "receipt unavailable",
+                        }),
+                      )
+                  : Effect.succeedNone,
+            } as never),
             Layer.succeed(EventSink.EventSinkV2, {
               latestSequence: () => Effect.succeed(1),
               stream: () =>
@@ -4614,29 +4991,58 @@ it.effect(
                     );
               },
               getThreadShell: (id: ThreadId) =>
-                Effect.succeed(threadRecords.get(id)?.thread ?? null),
+                shellUnavailable && id === writerAThread
+                  ? Effect.fail(
+                      new ProjectRoomError({
+                        code: "orchestration_error",
+                        message: "shell unavailable",
+                      }),
+                    )
+                  : Effect.succeed(threadRecords.get(id)?.thread ?? null),
               sendToThread: (input: any) =>
-                Effect.sync(() => {
-                  const runId = RunId.make(`run:s1-${++nextRunNum}`);
-                  sentCalls.push({
-                    threadId: input.threadId,
-                    commandId: input.commandId,
-                    messageId: input.messageId,
-                    text: input.text,
-                    attachments: input.attachments,
-                    mode: input.mode,
-                    freshContext: input.freshContext,
-                  });
-                  const rec = threadRecords.get(input.threadId)!;
-                  rec.runs.push({
-                    id: runId,
-                    ordinal: rec.runs.length + 1,
-                    status: input.mode === "queue" ? "queued" : "running",
-                    userMessageId: input.messageId,
-                    completedAt: null,
-                  });
-                  return { delivery: input.mode === "queue" ? "queued" : "started", runId };
-                }),
+                input.text === "blocked-refusal"
+                  ? Effect.gen(function* () {
+                      yield* Deferred.succeed(holding, undefined);
+                      yield* Deferred.await(refuse);
+                      return yield* new ThreadManagement.ThreadManagementWorktreeRestoreError({
+                        threadId: input.threadId,
+                        cause: "test",
+                      });
+                    })
+                  : input.text === "accepted-without-run"
+                    ? Effect.fail(
+                        new ThreadManagement.ThreadManagementDurableRunProjectionError({
+                          threadId: input.threadId,
+                          messageId: input.messageId,
+                        }),
+                      )
+                    : input.text === "refuse-wait"
+                      ? Effect.fail(
+                          new ThreadManagement.ThreadManagementThreadArchivedError({
+                            threadId: input.threadId,
+                          }),
+                        )
+                      : Effect.sync(() => {
+                          const runId = RunId.make(`run:s1-${++nextRunNum}`);
+                          sentCalls.push({
+                            threadId: input.threadId,
+                            commandId: input.commandId,
+                            messageId: input.messageId,
+                            text: input.text,
+                            attachments: input.attachments,
+                            mode: input.mode,
+                            freshContext: input.freshContext,
+                          });
+                          const rec = threadRecords.get(input.threadId)!;
+                          rec.runs.push({
+                            id: runId,
+                            ordinal: rec.runs.length + 1,
+                            status: input.mode === "queue" ? "queued" : "running",
+                            userMessageId: input.messageId,
+                            completedAt: null,
+                          });
+                          return { delivery: input.mode === "queue" ? "queued" : "started", runId };
+                        }),
               interruptThread: (input: any) =>
                 Effect.sync(() => {
                   interruptCalls.push({ threadId: input.threadId, runId: input.runId });
@@ -4811,6 +5217,17 @@ it.effect(
             messageId: "msg:sched-round-paused" as any,
           });
           expect(skippedPaused).toEqual({ status: "skipped", reason: "room_paused" });
+          expect(
+            (yield* service.sendSeat({ roomId, seatId: writerASeat.seatId, text: "paused direct" }))
+              .delivered,
+          ).toBe(true);
+          expect(
+            (yield* service.postUserMessage({
+              roomId,
+              toHandles: ["writer-a"],
+              text: "paused post",
+            })).wokenHandles,
+          ).toEqual(["writer-a"]);
           yield* service.resumeRoom({ roomId });
 
           // 4. Write lock arbitration: non-overlapping scopes run in parallel (`auto`); overlapping (`editor` with no scope) queues (`queue`); `read_only` never takes lock.
@@ -4818,6 +5235,113 @@ it.effect(
           threadRecords.get(writerAThread)!.runs = [];
           threadRecords.get(writerBThread)!.runs = [];
           threadRecords.get(editorThread)!.runs = [];
+          db.exec(
+            "CREATE TEMP TRIGGER fail_second BEFORE INSERT ON project_room_deliveries WHEN (SELECT COUNT(*) FROM project_room_deliveries)>0 BEGIN SELECT RAISE(ABORT,'second seat'); END",
+          );
+          const aborted = yield* Effect.result(
+            service.postUserMessage({
+              roomId,
+              text: "atomic",
+              toHandles: ["writer-a", "editor"],
+              clientRequestId: "atomic",
+            }),
+          );
+          db.exec("DROP TRIGGER fail_second");
+          expect(aborted._tag).toBe("Failure");
+          expect(yield* store.findEntryByClientRequestId(roomId, "atomic")).toBeNull();
+          expect(sentCalls.some((c) => c.text === "atomic")).toBe(false);
+          shellUnavailable = true;
+          const isolated = {
+            roomId,
+            text: "isolated",
+            toHandles: ["writer-a", "writer-b"],
+            clientRequestId: "isolated",
+          };
+          const partial = yield* service.postUserMessage(isolated);
+          expect(partial.queuedHandles).toEqual(["writer-a"]);
+          expect(partial.wokenHandles).toEqual(["writer-b"]);
+          const pending = (yield* store.listDeliveries())[0]!;
+          expect(pending.attempts).toBe(1);
+          expect(pending.retryAt).toBeGreaterThan(0);
+          expect(
+            db.prepare("SELECT diagnostic FROM project_room_deliveries").get()?.diagnostic,
+          ).toContain("shell unavailable");
+          shellUnavailable = false;
+          expect((yield* service.postUserMessage(isolated)).wokenHandles).toEqual([
+            "writer-b",
+            "writer-a",
+          ]);
+          for (const thread of [writerAThread, writerBThread])
+            for (const run of threadRecords.get(thread)!.runs) run.status = "completed";
+          const readBack = {
+            roomId,
+            seatId: writerASeat.seatId,
+            text: "read-back",
+            clientRequestId: "read-back",
+          };
+          db.exec(
+            "CREATE TEMP TRIGGER fail_settlement BEFORE DELETE ON project_room_deliveries WHEN OLD.delivery_key='read-back' BEGIN SELECT RAISE(ABORT,'lost settlement'); END",
+          );
+          expect((yield* service.sendSeat(readBack)).queued).toBe(true);
+          db.exec("DROP TRIGGER fail_settlement");
+          expect((yield* service.sendSeat(readBack)).queued).toBe(true);
+          receiptAvailable = true;
+          expect((yield* service.sendSeat(readBack)).delivered).toBe(true);
+          expect(sentCalls.filter((c) => c.text === "read-back")).toHaveLength(1);
+          for (const run of threadRecords.get(writerAThread)!.runs) run.status = "completed";
+          const both = yield* service.postUserMessage({
+            roomId,
+            text: "both",
+            toHandles: ["writer-a", "editor"],
+            clientRequestId: "two",
+          });
+          expect(both.skippedHandles).toEqual([]);
+          expect(both.queuedHandles).toEqual(["editor"]);
+          expect(both.wokenHandles).toEqual(["writer-a"]);
+          const direct = yield* Effect.result(
+            service.sendSeat({
+              roomId,
+              seatId: editorSeat.seatId,
+              text: "direct",
+              clientRequestId: "one",
+            }),
+          );
+          expect(direct._tag).toBe("Success");
+          const active = threadRecords.get(writerAThread)!.runs.at(-1)!;
+          active.status = "completed";
+          const done = yield* Deferred.make<void>();
+          observerMilestone = { target: 9, done };
+          yield* Effect.all(
+            [
+              service.startObserver(),
+              service.sendSeat({
+                roomId,
+                seatId: editorSeat.seatId,
+                text: "direct",
+                clientRequestId: "one",
+              }),
+              PubSub.publish(eventPubSub, {
+                sequence: 9,
+                event: {
+                  type: "run.updated",
+                  threadId: writerAThread,
+                  payload: { id: active.id, status: "completed" },
+                },
+              }),
+            ],
+            { concurrency: "unbounded" },
+          );
+          yield* Deferred.await(done);
+          expect((yield* store.findEntryByClientRequestId(roomId, "two"))?.wokenHandles).toEqual([
+            "writer-a",
+            "editor",
+          ]);
+          expect(sentCalls.filter((c) => c.threadId === editorThread).map((c) => c.text)).toEqual([
+            "both",
+            "direct",
+          ]);
+          for (const run of threadRecords.get(editorThread)!.runs) run.status = "completed";
+          sharedLocalWriteLockArbitrator.clear();
           yield* service.agentSendSeat({
             roomId,
             callerThreadId: leadThread,
@@ -4860,8 +5384,9 @@ it.effect(
             NodeFS.readFileSync(NodePath.join(attachmentsDir, retainedId + ".txt"), "utf8"),
           ).toBe("wait");
           expect(sentCalls.length).toBe(sentCountBeforeEditor);
-          expect(sharedLocalWriteLockArbitrator.listWaiters().length).toBe(1);
-          expect(sharedLocalWriteLockArbitrator.listWaiters()[0]!.seatId).toBe(editorSeat.seatId);
+          expect(yield* store.listDeliveries()).toMatchObject([
+            { seatId: editorSeat.seatId, dispatched: 0 },
+          ]);
 
           threadRecords.get(writerAThread)!.runs.at(-1)!.status = "completed";
           threadRecords.get(writerBThread)!.runs.at(-1)!.status = "completed";
@@ -5194,7 +5719,8 @@ it.effect(
 
           // 9. Attachments in sendSeat and postUserMessage persist into entry.artifactRefs.
           NodeFS.writeFileSync(NodePath.join(attachmentsDir, imageId + ".png"), Buffer.alloc(1234));
-          const sendWithAtt = yield* service.sendSeat({
+          sharedLocalWriteLockArbitrator.removeWaitersForRoom(roomId);
+          const imageRequest = {
             roomId,
             seatId: editorSeat.seatId,
             text: "请看这张参考图",
@@ -5207,7 +5733,25 @@ it.effect(
                 sizeBytes: 1234,
               },
             ],
+          } as const;
+          const sendWithAtt = yield* service.sendSeat(imageRequest);
+          expect(sendWithAtt.queued).toBe(true);
+          for (const holder of sharedLocalWriteLockArbitrator.listHolders()) {
+            for (const run of threadRecords.get(holder.threadId)!.runs) run.status = "completed";
+          }
+          const released = yield* Deferred.make<void>();
+          observerMilestone = { target: 50, done: released };
+          yield* PubSub.publish(eventPubSub, {
+            sequence: 50,
+            event: {
+              type: "run.updated",
+              threadId: writerAThread,
+              payload: { id: writeARunId, status: "completed" },
+            },
           });
+          yield* Deferred.await(released);
+          expect(sentCalls.filter((c) => c.text === imageRequest.text)).toHaveLength(1);
+
           expect(sendWithAtt.entry?.artifactRefs).toMatchObject([
             {
               label: "cover.png",
@@ -5218,6 +5762,8 @@ it.effect(
             },
           ]);
 
+          const fileId = createPendingAttachmentId("pdf");
+          NodeFS.writeFileSync(NodePath.join(attachmentsDir, fileId + ".pdf"), Buffer.alloc(4096));
           const postWithAtt = yield* service.postUserMessage({
             roomId,
             text: "补充文档",
@@ -5225,7 +5771,7 @@ it.effect(
             attachments: [
               {
                 type: "file",
-                id: "att_file_1" as any,
+                id: fileId,
                 name: "brief.pdf",
                 mimeType: "application/pdf",
                 sizeBytes: 4096,
@@ -5236,7 +5782,7 @@ it.effect(
             {
               label: "brief.pdf",
               type: "file",
-              attachmentId: "att_file_1",
+              attachmentId: fileId.replace("pending-", "room-"),
               mimeType: "application/pdf",
               sizeBytes: 4096,
             },
@@ -5250,9 +5796,14 @@ it.effect(
           sharedLocalWriteLockArbitrator.clear();
           yield* service.sendSeat({ roomId, seatId: writerASeat.seatId, text: "hold" });
           yield* service.sendSeat({ ...waiting, text: "must never start" });
-          expect(sharedLocalWriteLockArbitrator.listWaiters()).toHaveLength(1);
+          expect(
+            (yield* store.listDeliveries()).some(
+              (row) => row.seatId === editorSeat.seatId && !row.dispatched,
+            ),
+          ).toBe(true);
           const stopRes = yield* service.stopRoom({ roomId });
           expect(sharedLocalWriteLockArbitrator.listWaiters()).toHaveLength(0);
+          expect(yield* store.listDeliveries()).toEqual([]);
           expect(sentCalls.some((c) => c.text === "must never start")).toBe(false);
           expect(stopRes.snapshot.room.pausedAt).not.toBeNull();
           expect(stopRes.allStopped).toBe(true);
@@ -5272,6 +5823,92 @@ it.effect(
           expect(
             CLIENT_GUARDED_RPC_SCOPES[PROJECT_ROOM_WS_METHODS.projectRoomUpdateSeat],
           ).toBeDefined();
+          yield* service.resumeRoom({ roomId });
+          sharedLocalWriteLockArbitrator.clear();
+          const rejecting = yield* Effect.forkChild(
+            Effect.result(
+              service.sendSeat({ roomId, seatId: writerASeat.seatId, text: "blocked-refusal" }),
+            ),
+          );
+          yield* Deferred.await(holding);
+          yield* service.agentSendSeat({
+            roomId,
+            callerThreadId: leadThread,
+            targetHandle: "editor",
+            text: "queued agent",
+          });
+          expect(sharedLocalWriteLockArbitrator.listWaiters()).toHaveLength(1);
+          yield* Deferred.succeed(refuse, undefined);
+          yield* Fiber.join(rejecting);
+          expect(sentCalls.at(-1)?.text).toBe("queued agent");
+          for (const run of threadRecords.get(editorThread)!.runs) run.status = "completed";
+          const hold = service.sendSeat({ roomId, seatId: writerASeat.seatId, text: "hold" });
+          const waitForEditor = (text: string) =>
+            service.sendSeat({ roomId, seatId: editorSeat.seatId, clientRequestId: text, text });
+          yield* hold;
+          threadRecords.get(editorThread)!.thread.archivedAt = NOW;
+          const archived = yield* Effect.result(
+            service.sendSeat({
+              roomId,
+              seatId: editorSeat.seatId,
+              text: "archived-now",
+              clientRequestId: "archived-now",
+            }),
+          );
+          expect(archived._tag).toBe("Failure");
+          threadRecords.get(editorThread)!.thread.archivedAt = null;
+          expect((yield* waitForEditor("refuse-wait")).queued).toBe(true);
+          const run = threadRecords.get(writerAThread)!.runs.at(-1)!;
+          for (const previous of threadRecords.get(writerAThread)!.runs)
+            previous.status = "completed";
+          const doneRefusal = yield* Deferred.make<void>();
+          observerMilestone = { target: 80, done: doneRefusal };
+          yield* PubSub.publish(eventPubSub, {
+            sequence: 80,
+            event: {
+              type: "run.updated",
+              threadId: writerAThread,
+              payload: { id: run.id, status: "completed" },
+            },
+          });
+          yield* Deferred.await(doneRefusal);
+          expect(
+            (yield* store.findEntryByClientRequestId(roomId, "refuse-wait"))?.failedHandles,
+          ).toEqual(["editor"]);
+          expect(yield* store.listDeliveries()).toEqual([]);
+          expect((yield* waitForEditor("accepted-without-run")).delivered).toBe(true);
+          expect(
+            (yield* store.findEntryByClientRequestId(roomId, "accepted-without-run"))?.wokenHandles,
+          ).toEqual(["editor"]);
+          yield* hold;
+          expect((yield* waitForEditor("removed")).queued).toBe(true);
+          yield* service.removeSeat({ roomId, seatId: editorSeat.seatId });
+          expect(
+            (yield* store.findEntryByClientRequestId(roomId, "removed"))?.failedHandles,
+          ).toEqual(["editor"]);
+          expect(yield* store.listDeliveries()).toEqual([]);
+          const waitForLead = (text: string) =>
+            service.sendSeat({
+              roomId,
+              seatId: created.room.leadSeatId,
+              clientRequestId: text,
+              text,
+            });
+          expect((yield* waitForLead("archived")).queued).toBe(true);
+          yield* service.archiveRoom({ roomId, archived: true });
+          expect(
+            (yield* store.findEntryByClientRequestId(roomId, "archived"))?.failedHandles,
+          ).toEqual(["lead"]);
+          expect(yield* store.listDeliveries()).toEqual([]);
+          yield* service.archiveRoom({ roomId, archived: false });
+          expect((yield* waitForLead("deleted")).queued).toBe(true);
+          db.prepare("DELETE FROM project_rooms WHERE id=?").run(roomId);
+          expect(yield* store.listDeliveries()).toEqual([]);
+          expect(
+            sentCalls.filter((c) =>
+              ["refuse-wait", "removed", "archived", "deleted"].includes(c.text),
+            ),
+          ).toEqual([]);
           void writerBSeat;
         }).pipe(Effect.provide(testLayer), Effect.scoped);
       } finally {
@@ -5889,9 +6526,13 @@ it.effect(
           expect(
             leadTurnItemCalls.every(
               (c) =>
-                Array.isArray(c.filter?.turnItemRunIds) &&
-                c.filter.turnItemRunIds.length === 1 &&
-                c.filter.turnItemRunIds[0] === leadOkId,
+                (Array.isArray(c.filter?.turnItemRunIds) &&
+                  c.filter.turnItemRunIds.length === 1 &&
+                  c.filter.turnItemRunIds[0] === leadOkId) ||
+                (c.fields.includes("subagents") &&
+                  c.filter?.turnItemStatuses?.every((status: string) =>
+                    ["pending", "running", "waiting"].includes(status),
+                  )),
             ),
           ).toBe(true);
 

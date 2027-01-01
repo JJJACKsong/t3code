@@ -2,6 +2,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import {
+  roomUnconfirmedMessage,
   roomMessageBody,
   type RoomLinkCard,
   type RoomTimelineItem,
@@ -9,7 +10,7 @@ import {
 import { taskCompositeKey } from "@t3tools/client-runtime/taskboard";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectRoomSeatView } from "@t3tools/contracts/room";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { Image, Pressable, View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
@@ -64,6 +65,7 @@ export function RoomMessage(props: {
   const navigation = useNavigation();
   const { item, seats } = props;
   const styles = useMarkdownPreviewStyles();
+  const m = useMessages();
   const gt = useGT();
   const menu = (
     <Pressable
@@ -119,6 +121,23 @@ export function RoomMessage(props: {
             <AppText className="shrink font-t3-semibold text-foreground">{name}</AppText>
           )}
           <AppText className="text-xs tabular-nums text-foreground-muted">{props.time}</AppText>
+          {item.queuedHandles?.length ? (
+            <AppText>
+              {gt`Queued`} · {item.queuedHandles.join(", ")}
+            </AppText>
+          ) : null}
+          {item.unconfirmedHandles?.length ? (
+            <AppText>
+              {item.unconfirmedHandles.join(", ")} · {m(roomUnconfirmedMessage)}
+            </AppText>
+          ) : null}
+          {item.failedHandles?.length ? (
+            <AppText>
+              {gt`Failed`} ·{" "}
+              {item.failures?.map((f) => f.handle + " · " + f.message).join(" / ") ??
+                item.failedHandles.join(", ")}
+            </AppText>
+          ) : null}
           {menu}
         </View>
         <View className={owner ? "gap-2 rounded-2xl bg-user-bubble px-3 py-2" : "gap-2"}>

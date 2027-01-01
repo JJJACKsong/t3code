@@ -467,26 +467,22 @@ it.live(
           }
           assert.equal((yield* Ref.get(yield* Offers)).length, count);
           if (count === 1) {
-            const dispatched = yield* Deferred.make<void>();
+            const request = (yield* Ref.get(yield* Offers))[0]!;
             const management = yield* ThreadManagementService;
             const threads = Layer.succeed(ThreadManagementService, {
               ...management,
-              dispatch: (command) =>
-                management
-                  .dispatch(command)
-                  .pipe(Effect.tap(() => Deferred.succeed(dispatched, undefined))),
+              getThreadRecords: engine.getThreadRecords,
+              dispatch: engine.dispatch,
             });
-            const worker = ProviderContinuationService.layer.pipe(
-              Layer.provide(
-                Layer.mergeAll(threads, IdAllocator.layer, ProviderContinuationRequests.layer),
-              ),
+            const worker = Layer.fresh(ProviderContinuationService.layer).pipe(
+              Layer.provide(Layer.merge(threads, IdAllocator.layer)),
+              Layer.provideMerge(ProviderContinuationRequests.layer),
             );
-            const request = (yield* Ref.get(yield* Offers))[0]!;
             yield* Effect.gen(function* () {
               const queue = yield* ProviderContinuationRequests.ProviderContinuationRequests;
               yield* queue.offer(request);
-              yield* Deferred.await(dispatched);
-            }).pipe(Effect.provide(Layer.merge(worker, ProviderContinuationRequests.layer)));
+              yield* queue.settled?.(request.threadId) ?? Effect.void;
+            }).pipe(Effect.provide(worker));
           }
           const wakes = (yield* engine.getThreadProjection(threadId)).messages.filter(
             (message) => message.delegatedCompletion,
