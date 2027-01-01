@@ -22,10 +22,156 @@ import type { IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
+const TURN_SUMMARY_MAX_CHARS = 4000;
+const TURN_SUMMARY_FAILED_MAX_CHARS = 1500;
+const TURN_SUMMARY_INTERRUPTED_MAX_CHARS = 1200;
+
 function compactText(text: string, maxChars: number): string {
   const collapsed = text.replace(/\s+/g, " ").trim();
   if (collapsed.length <= maxChars) return collapsed;
   return `${collapsed.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
+}
+
+function getUnclosedMarkdownSuffix(text: string): {
+  readonly kind: "none" | "fence" | "inline_code";
+  readonly close: string;
+} {
+  let fence: { char: "`" | "~"; len: number } | null = null;
+  let openTicks = 0;
+
+  for (const line of text.split("\n")) {
+    if (fence !== null) {
+      const closeMatch = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (closeMatch && closeMatch[1]![0] === fence.char && closeMatch[1]!.length >= fence.len) {
+        fence = null;
+      }
+      continue;
+    }
+
+    const openBacktick = /^ {0,3}(`{3,})[^`]*$/.exec(line);
+    const openTilde = /^ {0,3}(~{3,}).*$/.exec(line);
+    if (openBacktick) {
+      fence = { char: "`", len: openBacktick[1]!.length };
+      openTicks = 0;
+      continue;
+    }
+    if (openTilde) {
+      fence = { char: "~", len: openTilde[1]!.length };
+      openTicks = 0;
+      continue;
+    }
+
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (ch === "\\" && openTicks === 0) {
+        i += 1;
+        continue;
+      }
+      if (ch === "`") {
+        let j = i;
+        while (j < line.length && line[j] === "`") j += 1;
+        const runLen = j - i;
+        if (openTicks === 0) openTicks = runLen;
+        else if (openTicks === runLen) openTicks = 0;
+        i = j - 1;
+      }
+    }
+  }
+
+  if (fence !== null) {
+    return { kind: "fence", close: fence.char.repeat(fence.len) };
+  }
+  if (openTicks > 0) {
+    return { kind: "inline_code", close: "`".repeat(openTicks) };
+  }
+  return { kind: "none", close: "" };
+}
+
+function trimDanglingSurrogate(text: string): string {
+  if (text.length === 0) return text;
+  const code = text.charCodeAt(text.length - 1);
+  return code >= 0xd800 && code <= 0xdbff ? text.slice(0, -1) : text;
+}
+
+function findNaturalBreak(text: string, limit: number): number {
+  const minParagraph = Math.floor(limit * 0.5);
+  const paragraph = text.lastIndexOf("\n\n", limit);
+  if (paragraph >= minParagraph) return paragraph;
+
+  const minLine = Math.floor(limit * 0.6);
+  const line = text.lastIndexOf("\n", limit);
+  if (line >= minLine) return line;
+
+  const minSentence = Math.floor(limit * 0.6);
+  const window = text.slice(0, limit);
+  let bestSentence = -1;
+  for (let i = window.length - 1; i >= minSentence; i -= 1) {
+    const ch = window[i]!;
+    if (ch === "。" || ch === "！" || ch === "？" || ch === "；") {
+      bestSentence = i + 1;
+      break;
+    }
+    if (
+      (ch === "." || ch === "!" || ch === "?") &&
+      (i + 1 === window.length || /\s/.test(window[i + 1]!))
+    ) {
+      bestSentence = i + 1;
+      break;
+    }
+  }
+  if (bestSentence >= minSentence) return bestSentence;
+
+  const minSpace = Math.floor(limit * 0.75);
+  for (let i = limit - 1; i >= minSpace; i -= 1) {
+    if (/\s/.test(text[i]!)) return i;
+  }
+  return limit;
+}
+
+/**
+ * Normalizes and truncates human-facing Markdown while preserving paragraphs, line breaks,
+ * lists, headings, links, and code fences. Closes unclosed fences or inline backticks on cut.
+ */
+export function formatMarkdownSummary(text: string, maxChars: number): string {
+  const normalized = text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+$/g, ""))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  if (normalized.length <= maxChars) return normalized;
+
+  let budget = Math.max(1, maxChars - 1);
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const cut = findNaturalBreak(normalized, budget);
+    const body = trimDanglingSurrogate(normalized.slice(0, cut)).trimEnd();
+    const unclosed = getUnclosedMarkdownSuffix(body);
+    const suffix =
+      unclosed.kind === "fence"
+        ? `\n${unclosed.close}\n…`
+        : unclosed.kind === "inline_code"
+          ? `${unclosed.close}…`
+          : "…";
+    const candidate = `${body}${suffix}`;
+    if (candidate.length <= maxChars || budget <= 1) {
+      return candidate.length <= maxChars
+        ? candidate
+        : `${trimDanglingSurrogate(normalized.slice(0, Math.max(0, maxChars - 1))).trimEnd()}…`;
+    }
+    budget = Math.max(1, budget - (candidate.length - maxChars));
+  }
+
+  return `${trimDanglingSurrogate(normalized.slice(0, Math.max(0, maxChars - 1))).trimEnd()}…`;
+}
+
+function isStructuredMarkdownStart(body: string): boolean {
+  return body.includes("\n") || /^(?:[-*+]\s|\d+\.\s|#{1,6}\s|>\s|```|~~~|\|)/.test(body);
+}
+
+function withSummaryPrefix(prefix: string, body: string): string {
+  return isStructuredMarkdownStart(body) ? `${prefix}\n${body}` : `${prefix}${body}`;
 }
 
 export function formatTurnCompleteSummary(input: {
@@ -56,12 +202,20 @@ export function formatTurnCompleteSummary(input: {
       (item): item is Extract<OrchestrationV2TurnItem, { type: "error" }> => item.type === "error",
     );
     const detail = assistantText || firstError?.failure.message.trim() || "";
-    return detail.length > 0 ? `本轮失败：${compactText(detail, 500)}` : "本轮失败，未返回文字。";
+    return detail.length > 0
+      ? withSummaryPrefix(
+          "本轮失败：",
+          formatMarkdownSummary(detail, TURN_SUMMARY_FAILED_MAX_CHARS),
+        )
+      : "本轮失败，未返回文字。";
   }
 
   if (input.status === "interrupted") {
     return assistantText.length > 0
-      ? `本轮已中断：${compactText(assistantText, 400)}`
+      ? withSummaryPrefix(
+          "本轮已中断：",
+          formatMarkdownSummary(assistantText, TURN_SUMMARY_INTERRUPTED_MAX_CHARS),
+        )
       : "本轮已中断。";
   }
 
@@ -71,7 +225,9 @@ export function formatTurnCompleteSummary(input: {
 
   const parts: string[] = [];
   if (assistantText.length > 0) {
-    parts.push(`本轮完成：${compactText(assistantText, 600)}`);
+    parts.push(
+      withSummaryPrefix("本轮完成：", formatMarkdownSummary(assistantText, TURN_SUMMARY_MAX_CHARS)),
+    );
   } else {
     parts.push(`本轮完成（改动 ${editedFiles.length} 个文件）`);
   }
@@ -80,7 +236,7 @@ export function formatTurnCompleteSummary(input: {
     const suffix = editedFiles.length > 6 ? ` (+${editedFiles.length - 6})` : "";
     parts.push(`改动：${preview}${suffix}`);
   }
-  return parts.join("\n");
+  return parts.join("\n\n");
 }
 
 export { dedupeRoomEntriesBySourceRunId };

@@ -248,15 +248,30 @@ function PoolWindowRow({
     ? gt`${{ used: usageLimitDisplayPercent(pool.remainingPercent, true) }}% used`
     : gt`${{ remaining: pool.remainingPercent }}% left`;
   const summary = (
-    <View className="gap-1.5">
+    <View className={wide ? "gap-1.5" : "gap-1"}>
       <View className="flex-row items-center gap-2">
         {heading ??
           (label !== null ? (
-            <Text className="min-w-0 flex-1 text-base font-t3-medium text-foreground">
+            <Text
+              numberOfLines={1}
+              className={
+                wide
+                  ? "min-w-0 flex-1 text-base font-t3-medium text-foreground"
+                  : "min-w-0 flex-1 text-sm font-t3-medium text-foreground"
+              }
+            >
               {label ?? pool.label}
             </Text>
           ) : null)}
-        <Text className="text-base font-t3-medium tabular-nums text-foreground">{quotaLabel}</Text>
+        <Text
+          className={
+            wide
+              ? "text-base font-t3-medium tabular-nums text-foreground"
+              : "text-sm font-t3-semibold tabular-nums text-foreground"
+          }
+        >
+          {quotaLabel}
+        </Text>
         {single ? (
           <SymbolView
             name="chevron.right"
@@ -265,9 +280,16 @@ function PoolWindowRow({
           />
         ) : null}
       </View>
-      {description ? <Text className="text-sm text-foreground-muted">{description}</Text> : null}
+      {description ? (
+        <Text
+          numberOfLines={wide ? undefined : 1}
+          className={wide ? "text-sm text-foreground-muted" : "text-xs text-foreground-muted"}
+        >
+          {description}
+        </Text>
+      ) : null}
       {single ? (
-        <View className="h-2.5">
+        <View className={wide ? "h-2.5" : "h-1.5"}>
           <PaceGap
             timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
           >
@@ -283,14 +305,20 @@ function PoolWindowRow({
         </View>
       ) : null}
       {reset || pool.pace ? (
-        <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
-          {reset ? (
-            <Text className="text-sm tabular-nums text-foreground-muted">{reset}</Text>
-          ) : null}
-          {pool.pace ? (
-            <Text className="text-sm text-foreground-muted">{m(PACE_LABEL[pool.pace])}</Text>
-          ) : null}
-        </View>
+        wide ? (
+          <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            {reset ? (
+              <Text className="text-sm tabular-nums text-foreground-muted">{reset}</Text>
+            ) : null}
+            {pool.pace ? (
+              <Text className="text-sm text-foreground-muted">{m(PACE_LABEL[pool.pace])}</Text>
+            ) : null}
+          </View>
+        ) : (
+          <Text numberOfLines={1} className="text-xs tabular-nums text-foreground-muted">
+            {[reset, pool.pace ? m(PACE_LABEL[pool.pace]) : null].filter(Boolean).join(" · ")}
+          </Text>
+        )
       ) : null}
     </View>
   );
@@ -601,7 +629,7 @@ export function UsageLimitsSection({
         ? gt`No provider on the selected machines reports subscription limits.`
         : gt`No provider on the selected environments reports subscription limits.`;
   return (
-    <View className={phone ? "gap-2.5" : "gap-4"}>
+    <View className={phone ? "gap-2.5" : wide ? "gap-4" : "gap-2.5"}>
       {!nothing ? null : phone ? (
         <EmptyState
           variant="plain"
@@ -691,11 +719,26 @@ export function UsageLimitsSection({
           .join(", ");
         const heading = (
           <View className="min-w-0 grow shrink flex-row items-center gap-2">
-            <ProviderIcon provider={pool.driver} size={20} />
-            <View className="min-w-0 flex-1">
-              <Text className="text-base font-t3-medium text-foreground">{provider}</Text>
+            <ProviderIcon provider={pool.driver} size={wide ? 20 : 18} />
+            <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
+              <Text
+                className={
+                  wide
+                    ? "text-base font-t3-medium text-foreground"
+                    : "text-sm font-t3-semibold text-foreground"
+                }
+              >
+                {provider}
+              </Text>
               {account && account !== provider ? (
-                <Text numberOfLines={1} className="text-sm text-foreground-muted">
+                <Text
+                  numberOfLines={1}
+                  className={
+                    wide
+                      ? "shrink text-sm text-foreground-muted"
+                      : "shrink text-xs text-foreground-muted"
+                  }
+                >
                   {account}
                 </Text>
               ) : null}
@@ -717,7 +760,11 @@ export function UsageLimitsSection({
         return (
           <View
             key={pool.driver}
-            className="gap-4 rounded-[24px] border-continuous bg-grouped-card p-4"
+            className={
+              wide
+                ? "gap-4 rounded-[24px] border-continuous bg-grouped-card p-4"
+                : "gap-2 rounded-[20px] border-continuous bg-grouped-card px-3.5 py-2.5"
+            }
           >
             {inlineHeading ? null : heading}
             {rows.map(({ window, details }) => (

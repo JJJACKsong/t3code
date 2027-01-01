@@ -75,7 +75,7 @@ import {
 } from "react";
 import { Pressable, View } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
-import type { SharedValue } from "react-native-reanimated";
+import { useAnimatedReaction, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -211,6 +211,18 @@ export function RoomFeed(props: FeedProps) {
     />
   );
 }
+
+/** Breathing room above the floating message box and under the top bar on phones. */
+export const PHONE_ROOM_FEED_END_GAP = 16;
+export const PHONE_ROOM_FEED_CONTENT_STYLE = {
+  paddingHorizontal: 16,
+  paddingTop: 20,
+  paddingBottom: 20,
+} as const;
+const DEFAULT_ROOM_FEED_CONTENT_STYLE = {
+  paddingHorizontal: 16,
+  paddingVertical: 12,
+} as const;
 
 /** Cards load and grow, and the keyboard takes room: whoever is at the end keeps the last one in reach. */
 const FOLLOW_END = {
@@ -433,7 +445,9 @@ function Timeline(
           );
         }}
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12 }}
+        contentContainerStyle={
+          phone ? PHONE_ROOM_FEED_CONTENT_STYLE : DEFAULT_ROOM_FEED_CONTENT_STYLE
+        }
         keyExtractor={(item) => item.id}
         estimatedItemSize={112}
         {...(initialIndex >= 0
@@ -633,23 +647,43 @@ function RoomList<Item>(
   },
 ) {
   const { listRef, box, cardShows, ...list } = props;
-  return box ? (
+  if (!box) {
+    return (
+      <LegendList
+        {...list}
+        ref={listRef}
+        renderScrollComponent={NativeScrollView}
+        contentInsetAdjustmentBehavior="never"
+        maintainVisibleContentPosition
+        maintainScrollAtEnd={FOLLOW_END}
+        maintainScrollAtEndThreshold={0.02}
+      />
+    );
+  }
+  return <PhoneRoomChatList {...list} listRef={listRef} box={box} cardShows={cardShows} />;
+}
+
+function PhoneRoomChatList<Item>(
+  props: Omit<Parameters<typeof RoomList<Item>>[0], "box"> & {
+    readonly box: RoomBox;
+  },
+) {
+  const { listRef, box, cardShows, ...list } = props;
+  const endInset = useSharedValue(box.height.get() + PHONE_ROOM_FEED_END_GAP);
+  useAnimatedReaction(
+    () => box.height.value + PHONE_ROOM_FEED_END_GAP,
+    (next) => {
+      endInset.set(next);
+    },
+    [box.height],
+  );
+  return (
     <ChatList
       {...list}
       listRef={listRef}
-      contentInsetEndAdjustment={box.height}
+      contentInsetEndAdjustment={endInset}
       keyboardOffset={box.bottomInset}
       keepsCardsInReach={cardShows}
-    />
-  ) : (
-    <LegendList
-      {...list}
-      ref={listRef}
-      renderScrollComponent={NativeScrollView}
-      contentInsetAdjustmentBehavior="never"
-      maintainVisibleContentPosition
-      maintainScrollAtEnd={FOLLOW_END}
-      maintainScrollAtEndThreshold={0.02}
     />
   );
 }
