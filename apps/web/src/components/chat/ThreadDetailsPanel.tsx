@@ -45,7 +45,6 @@ import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
 import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
 import { visibleThreadPullRequests } from "@t3tools/client-runtime/thread-pull-requests";
-import { ThreadTaskTreeCard } from "../../taskboard/ThreadTaskTreeCard";
 import { ThreadTaskCardPanel } from "../../taskboard/ThreadTaskCardPanel";
 import { useSessionTaskTree } from "../../taskboard/useSessionTaskTree";
 import { useLocatedTaskId } from "../../taskboard/taskTreeReveal";
@@ -238,8 +237,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 sessionTasks={taskTree.sessionTasks}
               />
             ) : null}
-            {showTaskTree ? (
-              <ThreadTaskTreeCard
+            {taskTreeEnabled ? (
+              <ThreadTaskCardPanel
                 environmentId={props.environmentId}
                 threadId={props.threadId}
                 threadTitle={threadShell?.title ?? ""}
@@ -254,13 +253,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 projects={envProjects}
                 visiblePullRequests={visiblePullRequests}
                 gitStatusCwd={props.gitCwd}
-              />
-            ) : null}
-            {taskTreeEnabled ? (
-              <ThreadTaskCardPanel
-                environmentId={props.environmentId}
-                threadId={props.threadId}
-                taskTree={taskTree}
               />
             ) : null}
           </>

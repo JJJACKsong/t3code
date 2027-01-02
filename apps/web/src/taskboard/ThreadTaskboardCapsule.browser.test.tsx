@@ -27,7 +27,7 @@ import { render } from "../../test/render";
 import { ToastProvider } from "~/components/ui/toast";
 import { QuickCloseCommandsContext } from "./TaskboardQuickCloseDialog";
 import { ThreadTaskboardCapsuleContent } from "./ThreadTaskboardCapsule";
-import { ThreadTaskTreeCardContent } from "./ThreadTaskTreeCard";
+import { ThreadTaskCardPanelContent } from "./ThreadTaskCardPanel";
 import { selectThreadPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 import type { ContextType } from "react";
 
@@ -120,7 +120,7 @@ function ThreadTaskboardCapsule(props: {
         activeThreadId={props.activeThreadId}
         taskTree={tree}
       />
-      <ThreadTaskTreeCardContent
+      <ThreadTaskCardPanelContent
         environmentId={props.activeThreadEnvironmentId}
         threadId={props.activeThreadId}
         threadTitle={props.activeThreadTitle}
