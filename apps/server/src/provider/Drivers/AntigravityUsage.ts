@@ -30,6 +30,7 @@ import {
   antigravityRateModel,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
+  isLegacyAntigravityUsageCache,
   makeAntigravityUsageCache,
   readAntigravityUsage,
   readAntigravityUsageFromCache,
@@ -81,7 +82,13 @@ const make = Effect.gen(function* () {
             Effect.flatMap((raw) => decodeCacheFile(raw)),
             Effect.catchCause(() => Effect.succeed(null)),
             Effect.map((document) => {
-              cache = { ...cache, databases: decodeAntigravityUsageCache(document, true) };
+              const upgradeLegacy = isLegacyAntigravityUsageCache(document);
+              const databases = decodeAntigravityUsageCache(document, true);
+              cache = {
+                ...cache,
+                databases,
+                dirty: cache.dirty || (upgradeLegacy && databases.size > 0),
+              };
               loaded = true;
             }),
           ),

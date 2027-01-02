@@ -678,7 +678,7 @@ describe("readAntigravityUsage", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* tempDir;
+      const dir = yield* fs.realPath(yield* tempDir);
       const file = path.join(dir, "deleted-session.db");
       const stamp = protoNumber(1, 1780000000);
       const usage = [...protoNumber(2, 100), ...protoNumber(3, 40), ...protoText(11, "response-1")];
@@ -726,5 +726,103 @@ describe("readAntigravityUsage", () => {
       yield* readAntigravityUsage(dir, 0, reloaded, Number.MAX_SAFE_INTEGER);
       assert.strictEqual(reloaded.databases.size, 0);
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "deduplicates intra-DB candidates and compacts standard triple keys while upgrading v3 caches losslessly",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.realPath(yield* tempDir);
+        const file = path.join(dir, "dup-session.db");
+        const stamp = protoNumber(1, 1780000000);
+        const id = "l8Yna7eROePf1e8PjPu8mQU";
+        const usageStep = [
+          ...protoNumber(1, 1556),
+          ...protoNumber(2, 120),
+          ...protoNumber(3, 40),
+          ...protoText(11, id),
+          ...protoText(12, id),
+          ...protoText(7, id),
+        ];
+        const usageGen = [
+          ...protoNumber(1, 1556),
+          ...protoNumber(2, 150),
+          ...protoNumber(3, 40),
+          ...protoText(11, id),
+          ...protoText(12, id),
+          ...protoText(7, id),
+        ];
+        yield* seedDatabase(file, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([...protoBytes(9, usageStep), ...protoBytes(8, stamp)]),
+            ]);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, usageGen),
+                  ...protoText(19, "Gemini 4 Neon"),
+                  ...protoBytes(9, protoBytes(4, stamp)),
+                ]),
+              ),
+            ]);
+          }),
+        );
+
+        const cache = makeAntigravityUsageCache();
+        const first = yield* readAntigravityUsage(dir, 0, cache);
+        assert.strictEqual(records(first).length, 1);
+        assert.strictEqual(records(first)[0]?.totals.uncachedInputTokens, 150);
+
+        // Cache stores a single compacted candidate with the compact triple-key shorthand.
+        const encoded = JSON.parse([...encodeAntigravityUsageCache(cache)].join("")) as {
+          version: number;
+          strings: string[];
+          databases: Record<string, { c: unknown[][] }>;
+        };
+        assert.strictEqual(encoded.version, 4);
+        const rows = Object.values(encoded.databases)[0]!.c;
+        assert.strictEqual(rows.length, 1);
+        assert.strictEqual(rows[0]![12], id);
+
+        // Legacy v3 cache with duplicated raw rows upgrades losslessly on decode.
+        const legacyV3 = {
+          version: 3,
+          strings: encoded.strings,
+          databases: {
+            [Object.keys(encoded.databases)[0]!]: {
+              ...Object.values(encoded.databases)[0]!,
+              c: [
+                [
+                  ...rows[0]!.slice(0, 8),
+                  `antigravity:11:${id}`,
+                  ...rows[0]!.slice(9, 12),
+                  [`antigravity:11:${id}`, `antigravity:12:${id}`, `antigravity:7:${id}`],
+                ],
+                [
+                  ...rows[0]!.slice(0, 3),
+                  120,
+                  ...rows[0]!.slice(4, 8),
+                  `antigravity:11:${id}`,
+                  ...rows[0]!.slice(9, 12),
+                  [`antigravity:11:${id}`, `antigravity:12:${id}`, `antigravity:7:${id}`],
+                ],
+              ],
+            },
+          },
+        };
+        const upgraded = makeAntigravityUsageCache();
+        for (const [canonical, entry] of decodeAntigravityUsageCache(legacyV3)) {
+          upgraded.databases.set(canonical, entry);
+        }
+        assert.strictEqual(upgraded.databases.values().next().value?.data?.candidates.length, 1);
+        const fromUpgraded = yield* readAntigravityUsageFromCache([dir], 0, upgraded);
+        assert.deepStrictEqual(records(fromUpgraded), records(first));
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

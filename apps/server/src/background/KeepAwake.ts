@@ -149,7 +149,7 @@ const retryWithBackoff =
       Effect.retry(backoff),
     );
 
-class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExited>()(
+export class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExited>()(
   "KeepAwakeInhibitorExited",
   { exitCode: Schema.Number, stderr: Schema.String },
 ) {
@@ -157,6 +157,72 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
     return `sleep inhibitor exited with code ${this.exitCode}${this.stderr ? `: ${this.stderr}` : ""}`;
   }
 }
+
+const LINUX_PERMANENT_INHIBITOR_STDERR =
+  /access denied|interactive authentication|not authorized|polkit/i;
+
+const isKeepAwakeInhibitorExited = Schema.is(KeepAwakeInhibitorExited);
+
+/**
+ * Permanent Linux inhibitor failures (e.g. headless systemd unit refused by polkit, or missing
+ * `systemd-inhibit`) will never succeed on retry; circuit-break for the process lifetime.
+ */
+export function isPermanentInhibitorFailure(platform: NodeJS.Platform, error: unknown): boolean {
+  if (platform !== "linux") return false;
+  if (isKeepAwakeInhibitorExited(error)) {
+    return LINUX_PERMANENT_INHIBITOR_STDERR.test(error.stderr);
+  }
+  if (typeof error === "object" && error !== null) {
+    const tagged = error as {
+      readonly _tag?: unknown;
+      readonly reason?: { readonly _tag?: unknown } | undefined;
+      readonly code?: unknown;
+      readonly cause?: { readonly code?: unknown } | undefined;
+    };
+    if (tagged._tag === "PlatformError" && tagged.reason?._tag === "NotFound") return true;
+    if (tagged.code === "ENOENT" || tagged.cause?.code === "ENOENT") return true;
+  }
+  return false;
+}
+
+/**
+ * Wraps a sleep-inhibitor hold effect so transient exits retry with backoff while permanent
+ * host-level denials (Linux polkit / missing `systemd-inhibit`) disable the inhibitor once for
+ * the lifetime of this process instead of spamming retries on every task.
+ */
+export const makeSupervisedHold = Effect.fn("KeepAwake.makeSupervisedHold")(function* <E, R>(
+  platform: NodeJS.Platform,
+  holdOnce: Effect.Effect<void, E, R>,
+  retrySchedule: Schedule.Schedule<unknown, E> = backoff,
+) {
+  const disabled = yield* Ref.make(false);
+  return Effect.gen(function* () {
+    if (yield* Ref.get(disabled)) return;
+    yield* holdOnce.pipe(
+      Effect.tapError((error) =>
+        isPermanentInhibitorFailure(platform, error)
+          ? Ref.set(disabled, true).pipe(
+              Effect.andThen(
+                Effect.logInfo(
+                  "keep-awake sleep inhibitor unavailable on this host; disabling for this process",
+                  { reason: error instanceof Error ? error.message : String(error) },
+                ),
+              ),
+            )
+          : Effect.void,
+      ),
+      Effect.catchIf(
+        (error) => isPermanentInhibitorFailure(platform, error),
+        () => Effect.void,
+      ),
+      Effect.tapCause((cause) =>
+        Effect.logWarning("keep-awake sleep inhibitor stopped", { cause }),
+      ),
+      Effect.retry(retrySchedule),
+      Effect.ignore,
+    );
+  });
+});
 
 // Background work `backgroundWorkHoldsCompletion` holds a thread for.
 const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
@@ -346,10 +412,7 @@ export const layer = Layer.effectDiscard(
       }
       return yield* holdSubprocess;
     });
-    const hold = holdOnce.pipe(
-      retryWithBackoff("keep-awake sleep inhibitor stopped"),
-      Effect.ignore,
-    );
+    const hold = yield* makeSupervisedHold(platform, holdOnce);
 
     yield* forkParked(
       holdWhileWanted(

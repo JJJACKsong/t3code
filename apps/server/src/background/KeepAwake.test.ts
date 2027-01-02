@@ -60,6 +60,66 @@ describe("KeepAwake.holdWhileWanted", () => {
       expect(yield* Queue.size(transitions)).toBe(0);
     }),
   );
+
+  it.effect(
+    "circuit-breaks permanent Linux polkit and ENOENT inhibitor failures across work cycles without retrying",
+    () =>
+      Effect.gen(function* () {
+        const attempts = yield* Queue.unbounded<number>();
+        let calls = 0;
+        const polkitError = new KeepAwake.KeepAwakeInhibitorExited({
+          exitCode: 1,
+          stderr:
+            "Failed to inhibit: Access denied as the requested operation requires interactive authentication",
+        });
+        const transientError = new KeepAwake.KeepAwakeInhibitorExited({
+          exitCode: 1,
+          stderr: "temporary bus disconnect",
+        });
+        // Verify pure predicate covers both polkit stderr and PlatformError NotFound on linux only.
+        expect(KeepAwake.isPermanentInhibitorFailure("linux", polkitError)).toBe(true);
+        expect(KeepAwake.isPermanentInhibitorFailure("darwin", polkitError)).toBe(false);
+        expect(KeepAwake.isPermanentInhibitorFailure("linux", transientError)).toBe(false);
+        expect(
+          KeepAwake.isPermanentInhibitorFailure("linux", {
+            _tag: "PlatformError",
+            reason: { _tag: "NotFound" },
+          }),
+        ).toBe(true);
+        expect(
+          KeepAwake.isPermanentInhibitorFailure("darwin", {
+            _tag: "PlatformError",
+            reason: { _tag: "NotFound" },
+          }),
+        ).toBe(false);
+
+        const hold = yield* KeepAwake.makeSupervisedHold(
+          "linux",
+          Effect.suspend(() => {
+            calls += 1;
+            return Queue.offer(attempts, calls).pipe(Effect.andThen(Effect.fail(polkitError)));
+          }),
+        );
+
+        const wanted = yield* Queue.unbounded<boolean>();
+        yield* KeepAwake.holdWhileWanted(Stream.fromQueue(wanted), hold, "5 seconds").pipe(
+          Effect.forkScoped,
+        );
+
+        // First work cycle hits permanent ENOENT once and circuit-breaks.
+        yield* Queue.offer(wanted, true);
+        expect(yield* Queue.take(attempts)).toBe(1);
+        yield* TestClock.adjust("60 seconds");
+        expect(calls).toBe(1);
+
+        // Second work cycle after grace does NOT respawn the permanently unavailable inhibitor.
+        yield* Queue.offer(wanted, false);
+        yield* TestClock.adjust("10 seconds");
+        yield* Queue.offer(wanted, true);
+        yield* TestClock.adjust("60 seconds");
+        expect(calls).toBe(1);
+      }),
+  );
 });
 
 describe("holdWindowsSleepInhibitorNative", () => {
