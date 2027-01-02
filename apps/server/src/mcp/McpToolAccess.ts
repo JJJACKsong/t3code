@@ -480,7 +480,7 @@ const isTaskboardWriteTool = (name: string): boolean =>
  * Shared fail-closed guardrail blocking non-lead active project room seats from modifying
  * the TaskBoard on both local and peer-forwarded paths.
  */
-export const assertDirectorCurrent = Effect.fn("McpToolAccess.assertDirectorCurrent")(function* (
+const assertDirectorCurrent = Effect.fn("McpToolAccess.assertDirectorCurrent")(function* (
   scope: McpInvocationContext.McpInvocationScope,
 ) {
   if (!scope.thread) return;

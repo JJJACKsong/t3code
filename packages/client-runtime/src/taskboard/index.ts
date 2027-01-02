@@ -22,7 +22,6 @@ export {
 export {
   indexTaskThreads,
   taskCompositeKey,
-  parseTaskCompositeKey,
   isTaskboardUnsupportedError,
   isTaskboardRevisionConflictError,
   type RemoteWorkAttemptsSummary,

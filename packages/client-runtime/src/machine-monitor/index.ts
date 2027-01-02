@@ -12,7 +12,6 @@ import type { FleetCache, SnapshotStorage } from "./cache.ts";
 import type { Host } from "./targets.ts";
 import { readLegacy, watchFleet, type MachineRow } from "./monitor.ts";
 export type { MachineRow, SnapshotStorage };
-export { persistedSnapshot } from "./cache.ts";
 export * from "./presentation.ts";
 
 /** What is known of the machines, or null while nobody has looked. */

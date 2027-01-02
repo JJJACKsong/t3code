@@ -1,7 +1,7 @@
 export const PAGE_ANNOTATION_CHANNEL = "preview:page-annotation";
 export const PAGE_ANNOTATION_RESULT_CHANNEL = "preview:page-annotation-result";
 export const PAGE_ANNOTATION_TYPE = "t3:preview-annotation";
-export const PAGE_ANNOTATION_RESULT_TYPE = "t3:preview-annotation-result";
+const PAGE_ANNOTATION_RESULT_TYPE = "t3:preview-annotation-result";
 
 type LocationFields = { timecode?: string; region?: string; action?: string; cueId?: string };
 export type PreviewPageAnnotation = LocationFields & {

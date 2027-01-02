@@ -31,9 +31,7 @@ export class MachineMonitor extends Context.Service<
   }
 >()("t3/machineMonitor/MachineMonitor") {}
 
-export function memoryUsage(
-  sample: { availableMemoryBytes: number; totalMemoryBytes: number } | null,
-) {
+function memoryUsage(sample: { availableMemoryBytes: number; totalMemoryBytes: number } | null) {
   return sample?.totalMemoryBytes
     ? Math.max(0, 1 - sample.availableMemoryBytes / sample.totalMemoryBytes)
     : null;

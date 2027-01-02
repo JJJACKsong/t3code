@@ -31,7 +31,7 @@ const decode = Schema.decodeUnknownOption(
   ),
 );
 
-export function persistedSnapshot(data: MachineSnapshot): MachineSnapshot {
+function persistedSnapshot(data: MachineSnapshot): MachineSnapshot {
   return { ...data, recent: [], day: [], runtime: { ...data.runtime, providers: [] } };
 }
 
