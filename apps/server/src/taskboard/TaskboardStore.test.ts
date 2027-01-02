@@ -688,3 +688,31 @@ it.effect(
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
     }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("uses covering index events_task_kind for task list event counters", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const dbPath = `${dir}/taskboard-index.sqlite`;
+
+    yield* Effect.gen(function* () {
+      const store = yield* Store.TaskboardStore;
+      yield* store.mutate({ kind: "create", input: { title: "index check" } });
+    }).pipe(Effect.provide(Store.layerFromPath(dbPath)));
+
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{ detail: string }>`
+        EXPLAIN QUERY PLAN
+        SELECT t.id,
+          (SELECT COUNT(*) FROM task_events e WHERE e.task_id=t.id AND e.kind IN ('claim','handoff')),
+          (SELECT COUNT(*) FROM task_events e WHERE e.task_id=t.id AND e.kind='commit')
+        FROM tasks t
+      `;
+      const details = plan.map((row) => row.detail);
+      expect(
+        details.filter((detail) => detail.includes("COVERING INDEX events_task_kind")).length,
+      ).toBe(2);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

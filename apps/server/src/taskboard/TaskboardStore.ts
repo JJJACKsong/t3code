@@ -186,6 +186,7 @@ const make = Effect.gen(function* () {
     yield* sql`ALTER TABLE task_events ADD COLUMN signal TEXT`;
   }
   yield* sql`CREATE INDEX IF NOT EXISTS events_task ON task_events(task_id, id)`;
+  yield* sql`CREATE INDEX IF NOT EXISTS events_task_kind ON task_events(task_id, kind)`;
   yield* sql`CREATE INDEX IF NOT EXISTS events_kind_id ON task_events(kind, id DESC)`;
   yield* sql`CREATE INDEX IF NOT EXISTS events_signal_id ON task_events(signal, id DESC) WHERE signal IS NOT NULL`;
   yield* sql`CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status, sort_order, id)`;
