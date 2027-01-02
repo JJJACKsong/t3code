@@ -5219,6 +5219,7 @@ it.effect.each(["cancels", "settles"] as const)(
         delegatedCompletion: { parentRunId: parent.id, generation: 1, taskIds: [task.id] },
       });
       deliveryRunId = (yield* runFor(deliveryMessageId)).id;
+      const beforeCancel = yield* eventSink.latestSequence();
       const cancel = yield* orchestrator
         .dispatch({
           type: "queued-run.cancel",
@@ -5243,6 +5244,16 @@ it.effect.each(["cancels", "settles"] as const)(
       });
       yield* Deferred.succeed(releaseRead, undefined);
       yield* Fiber.join(cancel);
+      // The terminal event can still be buffered before the reaction registers as busy.
+      yield* eventSink.stream({ afterSequence: beforeCancel, threadId }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.runId === parent.id &&
+            event.payload.delegatedCompletion?.delivery === null,
+        ),
+        Stream.runHead,
+      );
       yield* quiescence.awaitIdle;
 
       const settled = yield* runFor(parentMessageId);
