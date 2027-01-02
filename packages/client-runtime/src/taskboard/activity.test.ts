@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildSidebarTodayTimeline,
+  formatLocalDayKey,
   groupTaskboardActivityByDay,
   summarizeActivityItem,
 } from "./activity.ts";
@@ -189,5 +190,47 @@ describe("taskboard activity helpers", () => {
       { highlightsOnly: true, translate: fakeTranslate as never },
     );
     expect(sections[0]?.groups[0]?.summary).toBe("建卡");
+  });
+
+  it("groups and filters today's milestones by local calendar day rather than UTC date", () => {
+    const localZone = DateTime.zoneMakeLocal();
+    const localMorning = DateTime.makeZonedUnsafe(
+      { year: 2026, month: 12, day: 25, hour: 0, minute: 30 },
+      { timeZone: localZone, adjustForTimeZone: true },
+    );
+    const localNoon = DateTime.makeZonedUnsafe(
+      { year: 2026, month: 12, day: 25, hour: 12, minute: 0 },
+      { timeZone: localZone, adjustForTimeZone: true },
+    );
+    const localYesterdayLate = DateTime.makeZonedUnsafe(
+      { year: 2026, month: 12, day: 24, hour: 23, minute: 30 },
+      { timeZone: localZone, adjustForTimeZone: true },
+    );
+    expect(formatLocalDayKey(DateTime.formatIso(localMorning))).toBe("2026-12-25");
+    expect(formatLocalDayKey(DateTime.formatIso(localYesterdayLate))).toBe("2026-12-24");
+
+    const timeline = buildSidebarTodayTimeline({
+      nowMs: DateTime.toEpochMillis(localNoon),
+      activities: [
+        makeActivity({
+          id: 11,
+          taskId: 101,
+          kind: "close",
+          createdAt: DateTime.formatIso(localMorning),
+          taskTitle: "凌晨完成",
+          message: "本地今天凌晨",
+        }),
+        makeActivity({
+          id: 12,
+          taskId: 102,
+          kind: "close",
+          createdAt: DateTime.formatIso(localYesterdayLate),
+          taskTitle: "昨晚完成",
+          message: "本地昨天深夜",
+        }),
+      ],
+      remoteSubagents: [],
+    });
+    expect(timeline.map((entry) => entry.taskId)).toEqual([101]);
   });
 });

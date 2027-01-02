@@ -433,7 +433,9 @@ const make = Effect.gen(function* () {
     if (input.status !== undefined && input.status !== task.status) {
       next.parkReason = input.status === "parked" ? (input.parkReason ?? task.parkReason) : "";
       next.closedAt = input.status === "done" ? at : null;
-      if (input.status === "done") next.closeSummary = "Completed from board";
+      if (input.status === "done" && input.closeSummary === undefined) {
+        next.closeSummary = "Completed from board";
+      }
       yield* event(
         task.id,
         input.status === "done" ? "close" : input.status === "parked" ? "park" : "reopen",
@@ -622,8 +624,8 @@ const make = Effect.gen(function* () {
             }
             next.status = "done";
             next.closeSummary = input.summary;
-            next.prUrl = input.prUrl ?? "";
-            next.closeCommit = input.commitSha ?? "";
+            if (input.prUrl !== undefined) next.prUrl = input.prUrl;
+            if (input.commitSha !== undefined) next.closeCommit = input.commitSha;
             next.closedThreadId = input.threadId ?? "";
             next.closedAt = at;
             yield* save(next);

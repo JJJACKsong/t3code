@@ -185,6 +185,65 @@ describe("TaskboardStore", () => {
       ),
   );
   it.effect(
+    "preserves existing prUrl/closeCommit on close when omitted and honors explicit update closeSummary",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const store = yield* Store.TaskboardStore;
+          const {
+            task: { id },
+          } = yield* store.mutate({ kind: "create", input: { title: "preserve-pr" } });
+          yield* store.mutate({
+            kind: "commit",
+            input: {
+              id,
+              message: "opened pr",
+              commitSha: "deadbeef",
+              prUrl: "https://example.com/pr/42",
+            },
+          });
+          let detail = yield* store.mutate({
+            kind: "close",
+            input: { id, summary: "merged and verified" },
+          });
+          expect(detail.task.prUrl).toBe("https://example.com/pr/42");
+          yield* store.mutate({ kind: "reopen", input: { id, status: "doing" } });
+          detail = yield* store.mutate({
+            kind: "close",
+            input: { id, summary: "closed with commit", commitSha: "cafebabe" },
+          });
+          expect(detail.task).toMatchObject({
+            prUrl: "https://example.com/pr/42",
+            closeCommit: "cafebabe",
+          });
+          yield* store.mutate({ kind: "reopen", input: { id, status: "doing" } });
+          detail = yield* store.mutate({
+            kind: "close",
+            input: { id, summary: "closed again without commit or pr" },
+          });
+          expect(detail.task).toMatchObject({
+            prUrl: "https://example.com/pr/42",
+            closeCommit: "cafebabe",
+          });
+          yield* store.mutate({ kind: "reopen", input: { id, status: "doing" } });
+          detail = yield* store.mutate({
+            kind: "close",
+            input: { id, summary: "explicit clear", prUrl: "", commitSha: "" },
+          });
+          expect(detail.task).toMatchObject({ prUrl: "", closeCommit: "" });
+
+          const {
+            task: { id: id2 },
+          } = yield* store.mutate({ kind: "create", input: { title: "board-done" } });
+          const updated = yield* store.mutate({
+            kind: "update",
+            input: { id: id2, status: "done", closeSummary: "Custom close note" },
+          });
+          expect(updated.task.closeSummary).toBe("Custom close note");
+        }),
+      ),
+  );
+  it.effect(
     "reorders whole target columns transactionally and rejects invalid membership without writes",
     () =>
       run(

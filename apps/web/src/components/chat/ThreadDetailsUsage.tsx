@@ -117,7 +117,7 @@ export function ComposerProviderUsage({
         to="/usage"
         onClick={openUsageLimits}
         title={`${name} · ${gt`Usage limits`}`}
-        className="pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-full border border-border/70 bg-card/85 px-2.5 py-1 text-xs text-muted-foreground shadow-sm backdrop-blur-md transition hover:border-border hover:bg-card focus-visible:ring-2 focus-visible:ring-ring"
+        className="pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-full border border-border/70 bg-card/85 px-2.5 py-1 text-xs text-muted-foreground shadow-sm backdrop-blur-md transition hover:border-border hover:bg-card focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <ProviderInstanceIcon driverKind={driver} displayName={name} size="compact" />
         <span className="sr-only">{name}</span>

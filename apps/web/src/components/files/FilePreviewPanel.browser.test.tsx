@@ -178,6 +178,8 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
       readError: state.readError,
       isNotFile: false,
       isFile: true,
+      diskData: state.file,
+      baseContents: state.file?.contents,
       changedOnDisk: false,
       isOverwriting: false,
       refresh: state.fileRefresh,

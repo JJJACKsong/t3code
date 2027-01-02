@@ -42,7 +42,7 @@ export interface TaskboardActivityDaySection {
 export function formatLocalDayKey(iso: string): string {
   const parsed = DateTime.make(iso);
   if (parsed._tag === "None") return iso.slice(0, 10) || "unknown";
-  const parts = DateTime.toParts(parsed.value);
+  const parts = DateTime.toParts(DateTime.setZone(parsed.value, DateTime.zoneMakeLocal()));
   const year = parts.year;
   const month = String(parts.month).padStart(2, "0");
   const day = String(parts.day).padStart(2, "0");
